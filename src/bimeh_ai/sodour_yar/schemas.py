@@ -33,15 +33,21 @@ class PlateParts(BaseModel):
 
 class ExtractedVehicleCard(BaseModel):
     is_readable: bool = True
+    front_readable: bool = True
+    back_readable: bool = True
     plate: PlateParts = Field(default_factory=PlateParts)
-    vehicle_type: str | None = None
-    brand_model: str | None = None
-    usage: str | None = None
-    model_year: int | None = None
-    color: str | None = None
     vin: str | None = None
+    vehicle_type: str | None = None
+    system: str | None = None
+    tip: str | None = None
+    model_year: int | None = None
+    capacity: str | None = None
+    fuel: str | None = None
+    color: str | None = None
     engine_number: str | None = None
     chassis_number: str | None = None
+    cabin_number: str | None = None
+    serial_number: str | None = None
 
 
 class DeclaredPolicyForm(BaseModel):
@@ -90,16 +96,29 @@ class ExtractResponse(BaseModel):
 
 class CardGenerateRequest(BaseModel):
     plate: PlateParts
-    vehicle_type: str = "سواری"
-    brand_model: str = "پژو ۲۰۷"
-    usage: str | None = "شخصی"
+    vehicle_type: str = "سواری-هاچ بک"
+    system: str = "پژو"
+    tip: str = "206TU3"
     model_year: int = Field(1401, ge=1350, le=1420)
-    color: str = "سفید"
-    vin: str = "NAZ84123456789012"
-    engine_number: str = "12401987654"
-    chassis_number: str = "NAZ84123456789012"
-    occlude_usage: bool = False
-    heavy_blur: bool = False
+    capacity: str = "جمعا ۵ نفر"
+    fuel: str = "بنزین"
+    color: str = "سفید روغنی"
+    vin: str = "NAAP03EE4HJ505980"
+    engine_number: str = "165A0135456"
+    chassis_number: str = "NAAP03EE4HJ505980"
+    cabin_number: str = "-"
+    serial_number: str = "61069180246"
+    owner_name: str = "علیرضا صادقی اصفهانی"
+    national_id: str = "0012345678"
+    father_name: str = "محمد"
+    heavy_blur_front: bool = False
+    heavy_blur_back: bool = False
+
+
+class CardGenerateResponse(BaseModel):
+    front_image_base64: str
+    back_image_base64: str
+    mime_type: str = "image/jpeg"
 
 
 class EvaluateFieldsRequest(BaseModel):

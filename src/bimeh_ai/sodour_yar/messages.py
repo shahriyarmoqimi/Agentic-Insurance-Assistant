@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 DISCREPANCY_MESSAGES: dict[str, str] = {
-    "UNREADABLE_IMAGE": "Vehicle card image is unreadable or core fields could not be extracted; route to human review.",
+    "UNREADABLE_IMAGE": "Front or back vehicle card image is unreadable or core fields could not be extracted; route to human review.",
     "UNREADABLE_PLATE": "License plate could not be fully extracted from the vehicle card; route to human review.",
     "ERR_DECLARED_PLATE_FORMAT": "Declared license plate does not match standard Iranian plate format.",
     "ERR_PLATE_MISMATCH": "License plate on the vehicle card does not match the declared plate.",
-    "ERR_USAGE_MISMATCH": "Vehicle usage on the card conflicts with the declared policy usage.",
+    "ERR_VIN_CHASSIS_MISMATCH": "VIN on the front of the card does not match the chassis number on the back; possible mismatched or tampered card images.",
     "ERR_PLATE_USAGE_CONFLICT": "Restricted license plate category conflicts with the declared policy usage.",
     "ERR_VEHICLE_CLASS_CONFLICT": "Vehicle type on the card does not match the declared vehicle type.",
     "ERR_YEAR_MISMATCH": "Model year on the vehicle card does not match the declared model year.",
@@ -18,11 +18,11 @@ DISCREPANCY_MESSAGES: dict[str, str] = {
 }
 
 DISCREPANCY_MESSAGES_FA: dict[str, str] = {
-    "UNREADABLE_IMAGE": "تصویر کارت خودرو ناخوانا است یا فیلدهای اصلی قابل استخراج نبودند؛ پرونده باید توسط کارشناس بررسی شود.",
+    "UNREADABLE_IMAGE": "تصویر روی کارت یا پشت کارت خودرو ناخوانا است یا فیلدهای اصلی قابل استخراج نبودند؛ پرونده باید توسط کارشناس بررسی شود.",
     "UNREADABLE_PLATE": "پلاک خودرو از روی تصویر کارت به‌صورت کامل استخراج نشد؛ نیاز به بازبینی انسانی است.",
     "ERR_DECLARED_PLATE_FORMAT": "پلاک اعلام‌شده در فرم با قالب استاندارد ۴بخشی پلاک ایران مطابقت ندارد.",
     "ERR_PLATE_MISMATCH": "پلاک ثبت‌شده روی کارت خودرو با پلاک اعلام‌شده توسط متقاضی مغایرت دارد.",
-    "ERR_USAGE_MISMATCH": "کاربری درج‌شده روی کارت خودرو با کاربری اعلام‌شده در فرم صدور تعارض دارد.",
+    "ERR_VIN_CHASSIS_MISMATCH": "شناسه VIN در روی کارت با شماره شاسی در پشت کارت مطابقت ندارد؛ احتمال عدم تطابق یا دستکاری تصاویر کارت وجود دارد.",
     "ERR_PLATE_USAGE_CONFLICT": "رده پلاک محدودشده (تاکسی/عمومی/کشاورزی/دولتی) با کاربری اعلام‌شده مغایر است (حتی در صورت مخدوش‌بودن فیلد کاربری).",
     "ERR_VEHICLE_CLASS_CONFLICT": "نوع/کلاس خودرو روی کارت با نوع خودروی اعلام‌شده مطابقت ندارد.",
     "ERR_YEAR_MISMATCH": "مدل (سال ساخت) روی کارت خودرو با سال ساخت اعلام‌شده متفاوت است.",
