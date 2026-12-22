@@ -66,8 +66,8 @@ export const DOMAIN_LABELS_FA: Record<string, string> = {
 };
 
 export const ACTION_LABELS_FA: Record<string, { label: string; color: string }> = {
-  answer: { label: "پاسخ مستند خودکار", color: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800" },
-  escalate_sensitive: { label: "ارجاع هوشمند (حساس)", color: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800" },
-  escalate_no_evidence: { label: "قطع امن (شواهد ناکافی)", color: "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800" },
-  clarify_typo: { label: "گزارش ویراستاری", color: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800" },
+  answer: { label: "پاسخ خودکار", color: "status-pass" },
+  escalate_sensitive: { label: "نیاز به بررسی کارشناس", color: "status-error" },
+  escalate_no_evidence: { label: "نیاز به راهنمایی پشتیبانی", color: "status-warn" },
+  clarify_typo: { label: "نیاز به اصلاح پرسش", color: "status-warn" },
 };

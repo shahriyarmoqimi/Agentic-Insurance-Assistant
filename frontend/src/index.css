@@ -3,13 +3,52 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: dark;
+    --bg-canvas: #09090B;
+    --bg-surface: #141417;
+    --bg-elevated: #1D1D22;
+    --border-subtle: #2A2A32;
+    --accent: #FACC15;
+    --accent-hover: #EAB308;
+    --accent-soft: rgba(250, 204, 21, 0.12);
+    --text-primary: #F4F4F5;
+    --text-muted: #A1A1AA;
+  }
+
   html {
     font-family: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
     scroll-behavior: smooth;
+    background-color: #09090B;
+    color: #F4F4F5;
   }
 
   body {
-    @apply overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100;
+    overflow-x: clip;
+    background-color: #09090B;
+    color: #F4F4F5;
+  }
+
+  input,
+  textarea,
+  select {
+    background-color: #1D1D22;
+    color: #F4F4F5;
+    border-color: #2A2A32;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #9CA3AF;
+  }
+
+  select option {
+    background-color: #1D1D22;
+    color: #F4F4F5;
+  }
+
+  input[type="checkbox"] {
+    accent-color: #FACC15;
   }
 }
 
@@ -20,19 +59,119 @@
 }
 
 .card-surface {
-  @apply rounded-2xl border border-slate-200/90 bg-white shadow-sm transition-shadow dark:border-slate-800 dark:bg-slate-900;
+  background-color: #141417;
+  border: 1px solid #2A2A32;
+  border-radius: 1rem;
 }
 
 .card-muted {
-  @apply rounded-xl border border-slate-200/80 bg-slate-50/90 dark:border-slate-800 dark:bg-slate-950/60;
+  background-color: #1D1D22;
+  border: 1px solid #2A2A32;
+  border-radius: 0.75rem;
+}
+
+.input-dark {
+  background-color: #1D1D22;
+  color: #F4F4F5;
+  border: 1px solid #2A2A32;
+  border-radius: 0.75rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.input-dark::placeholder {
+  color: #9CA3AF;
+}
+
+select.input-dark {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 0.75rem;
+  padding-left: 2.25rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: left 0.7rem center;
+  background-size: 1rem 1rem;
+}
+
+.input-dark:focus {
+  outline: none;
+  border-color: #FACC15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.2);
 }
 
 .btn-primary {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/40 active:scale-[0.99] disabled:opacity-50;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  background-color: #FACC15;
+  color: #09090B;
+  font-weight: 700;
+  font-size: 0.875rem;
+  padding: 0.65rem 1.25rem;
+  transition: background-color 150ms ease, transform 120ms ease, opacity 150ms ease;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: #EAB308;
+}
+
+.btn-primary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #09090B, 0 0 0 4px #FACC15;
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .btn-secondary {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 active:scale-[0.99] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  background-color: #1D1D22;
+  color: #F4F4F5;
+  border: 1px solid #2A2A32;
+  font-weight: 600;
+  font-size: 0.8125rem;
+  padding: 0.55rem 0.95rem;
+  transition: border-color 150ms ease, background-color 150ms ease, opacity 150ms ease;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: rgba(250, 204, 21, 0.45);
+  background-color: #24242B;
+}
+
+.btn-secondary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.status-pass {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: #34D399;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.status-warn {
+  background-color: rgba(250, 204, 21, 0.14);
+  color: #FACC15;
+  border: 1px solid rgba(250, 204, 21, 0.4);
+}
+
+.status-error {
+  background-color: rgba(239, 68, 68, 0.14);
+  color: #F87171;
+  border: 1px solid rgba(248, 113, 113, 0.35);
 }
 
 @keyframes panelFade {
@@ -47,26 +186,20 @@
 }
 
 .panel-fade {
-  animation: panelFade 220ms ease-out;
+  animation: panelFade 200ms ease-out;
 }
 
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
-}
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
-}
-
-/* Custom thin scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: #09090B;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.35);
+  background: #2A2A32;
   border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #3F3F4A;
 }
