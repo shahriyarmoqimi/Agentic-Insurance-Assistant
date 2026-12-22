@@ -674,6 +674,29 @@ export function SodourYarTab({
     };
   }
 
+  function formatApiError(data: unknown, fallback: string): string {
+    if (data && typeof data === "object" && "detail" in data) {
+      const detail = (data as { detail?: unknown }).detail;
+      if (typeof detail === "string" && detail.trim()) return detail.trim();
+      if (Array.isArray(detail) && detail.length > 0) {
+        const msgs = detail
+          .map((item) => {
+            if (item && typeof item === "object" && "msg" in item) {
+              const loc = Array.isArray((item as { loc?: unknown[] }).loc)
+                ? (item as { loc: unknown[] }).loc.slice(1).join(".")
+                : "";
+              const msg = String((item as { msg: unknown }).msg || "");
+              return loc ? `${loc}: ${msg}` : msg;
+            }
+            return "";
+          })
+          .filter(Boolean);
+        if (msgs.length > 0) return `خطای اعتبارسنجی ورودی: ${msgs.join(" | ")}`;
+      }
+    }
+    return fallback;
+  }
+
   async function handleExtract() {
     if (!extractFrontFile || !extractBackFile) return;
     setExtractError("");
@@ -693,7 +716,7 @@ export function SodourYarTab({
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(typeof data.detail === "string" ? data.detail : "استخراج مشخصات کارت انجام نشد.");
+          throw new Error(formatApiError(data, "استخراج مشخصات کارت انجام نشد."));
         }
         setExtractResult(data as SodorYarExtractResponse);
       } else if (extractSampleMeta) {
@@ -750,7 +773,7 @@ export function SodourYarTab({
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(typeof data.detail === "string" ? data.detail : "بررسی کارت خودرو ناموفق بود.");
+          throw new Error(formatApiError(data, "بررسی کارت خودرو ناموفق بود."));
         }
         setAuditResult(data as SodorYarAuditResponse);
       } else if (auditCardOverride || auditSampleMeta) {
