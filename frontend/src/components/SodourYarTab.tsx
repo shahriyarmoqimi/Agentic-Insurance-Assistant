@@ -30,6 +30,169 @@ import type {
 
 const PLATE_LETTERS = ["ب", "ت", "ج", "د", "س", "ص", "ط", "ع", "ق", "ک", "ل", "م", "ن", "و", "ه", "ی", "الف"];
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const UPLOAD_MAX_DIMENSION = 1280;
+const UPLOAD_TARGET_BYTES = 350 * 1024;
+const UPLOAD_TIMEOUT_MS = 180_000;
+
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality);
+  });
+}
+
+function loadImageElement(file: Blob): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("image_decode_failed"));
+    };
+    img.src = url;
+  });
+}
+
+async function compressCardImageForUpload(file: File): Promise<File> {
+  try {
+    let source: CanvasImageSource;
+    let srcW = 0;
+    let srcH = 0;
+    let bitmap: ImageBitmap | null = null;
+
+    if (typeof createImageBitmap === "function") {
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+      } catch {
+        bitmap = await createImageBitmap(file);
+      }
+      source = bitmap;
+      srcW = bitmap.width;
+      srcH = bitmap.height;
+    } else {
+      const img = await loadImageElement(file);
+      source = img;
+      srcW = img.naturalWidth || img.width;
+      srcH = img.naturalHeight || img.height;
+    }
+
+    try {
+      if (!srcW || !srcH) return file;
+      const maxSide = Math.max(srcW, srcH);
+      const scale = maxSide > UPLOAD_MAX_DIMENSION ? UPLOAD_MAX_DIMENSION / maxSide : 1;
+      const dstW = Math.max(1, Math.round(srcW * scale));
+      const dstH = Math.max(1, Math.round(srcH * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = dstW;
+      canvas.height = dstH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return file;
+
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, dstW, dstH);
+      ctx.drawImage(source, 0, 0, dstW, dstH);
+
+      let blob = await canvasToJpegBlob(canvas, 0.85);
+      if (blob && blob.size > UPLOAD_TARGET_BYTES) {
+        const smaller = await canvasToJpegBlob(canvas, 0.72);
+        if (smaller && smaller.size < blob.size) blob = smaller;
+      }
+      if (!blob) return file;
+
+      // Keep already-compact, within-bounds JPEGs untouched to avoid needless re-compression.
+      if (file.type === "image/jpeg" && maxSide <= UPLOAD_MAX_DIMENSION && blob.size >= file.size) {
+        return file;
+      }
+
+      const stem = file.name.replace(/\.[^.]+$/, "") || "card";
+      return new File([blob], `${stem}.jpg`, { type: "image/jpeg", lastModified: file.lastModified });
+    } finally {
+      bitmap?.close();
+    }
+  } catch {
+    return file;
+  }
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function formatHttpError(status: number, data: unknown, fallback: string): string {
+  if (status === 413) {
+    return "حجم تصویر بیش از حد مجاز تونل یا سرور است. لطفاً تصویر با حجم کمتر انتخاب کنید.";
+  }
+  if (status === 401) {
+    return "رمز دسترسی نامعتبر یا وارد نشده است. آن را در بخش «اتصال سرور GPU» بررسی کنید.";
+  }
+  if (status === 504) {
+    return "زمان پاسخ سرور به پایان رسید. لطفاً چند لحظه بعد دوباره تلاش کنید.";
+  }
+  if (status === 429) {
+    return "تعداد درخواست‌ها در دقیقه بیش از حد مجاز است؛ لطفاً چند ثانیه صبر کنید.";
+  }
+  if (data && typeof data === "object" && "detail" in data) {
+    const detail = (data as { detail?: unknown }).detail;
+    if (typeof detail === "string" && detail.trim()) return detail.trim();
+    if (Array.isArray(detail) && detail.length > 0) {
+      const msgs = detail
+        .map((item) => {
+          if (item && typeof item === "object" && "msg" in item) {
+            const loc = Array.isArray((item as { loc?: unknown[] }).loc)
+              ? (item as { loc: unknown[] }).loc.slice(1).join(".")
+              : "";
+            const msg = String((item as { msg: unknown }).msg || "");
+            return loc ? `${loc}: ${msg}` : msg;
+          }
+          return "";
+        })
+        .filter(Boolean);
+      if (msgs.length > 0) return `خطای اعتبارسنجی ورودی: ${msgs.join(" | ")}`;
+    }
+  }
+  if (status === 502 || status === 503) {
+    return "سرویس خواندن تصویر موقتاً در دسترس نیست؛ لطفاً اتصال سرور را بررسی کنید.";
+  }
+  return fallback;
+}
+
+function classifyUploadError(err: unknown): { message: string; disconnected: boolean } {
+  if (err instanceof DOMException && (err.name === "AbortError" || err.name === "TimeoutError")) {
+    return {
+      message: "زمان پاسخ سرور به پایان رسید؛ لطفاً دوباره تلاش کنید.",
+      disconnected: false,
+    };
+  }
+  if (err instanceof Error) {
+    if (err.name === "AbortError" || err.name === "TimeoutError") {
+      return {
+        message: "زمان پاسخ سرور به پایان رسید؛ لطفاً دوباره تلاش کنید.",
+        disconnected: false,
+      };
+    }
+    const raw = err.message || "";
+    if (/Failed to fetch|NetworkError|Load failed/i.test(raw)) {
+      return {
+        message: "ارتباط با سرور یا تونل برقرار نشد. وضعیت سرور، آدرس تونل و حجم تصاویر را بررسی کنید.",
+        disconnected: true,
+      };
+    }
+    if (raw) {
+      return { message: raw, disconnected: false };
+    }
+  }
+  return { message: "خطا در ارتباط با سرویس.", disconnected: false };
+}
 
 const FA_TO_EN_USAGE: Record<string, string> = {
   "شخصی": "personal",
@@ -477,7 +640,7 @@ export function SodourYarTab({
   const [subTab, setSubTab] = useState<"audit" | "extract" | "generator">("audit");
   const sampleCases: SodorYarGoldenCase[] = bundle.sodour_yar_golden_cases ?? [];
   const currentJalaliYear = Number(toEnDigits(bundle.meta.generated_at_jalali || "1405/09/30").split("/")[0]) || 1405;
-  const cleanBaseUrl = serviceUrl.trim().replace(/\/$/, "");
+  const cleanBaseUrl = serviceUrl.trim().replace(/\/+$/, "");
 
   // Dual upload state (Audit)
   const [auditFrontFile, setAuditFrontFile] = useState<File | null>(null);
@@ -674,49 +837,29 @@ export function SodourYarTab({
     };
   }
 
-  function formatApiError(data: unknown, fallback: string): string {
-    if (data && typeof data === "object" && "detail" in data) {
-      const detail = (data as { detail?: unknown }).detail;
-      if (typeof detail === "string" && detail.trim()) return detail.trim();
-      if (Array.isArray(detail) && detail.length > 0) {
-        const msgs = detail
-          .map((item) => {
-            if (item && typeof item === "object" && "msg" in item) {
-              const loc = Array.isArray((item as { loc?: unknown[] }).loc)
-                ? (item as { loc: unknown[] }).loc.slice(1).join(".")
-                : "";
-              const msg = String((item as { msg: unknown }).msg || "");
-              return loc ? `${loc}: ${msg}` : msg;
-            }
-            return "";
-          })
-          .filter(Boolean);
-        if (msgs.length > 0) return `خطای اعتبارسنجی ورودی: ${msgs.join(" | ")}`;
-      }
-    }
-    return fallback;
-  }
-
   async function handleExtract() {
     if (!extractFrontFile || !extractBackFile) return;
     setExtractError("");
     setExtractLoading(true);
     try {
       if (visionReady && cleanBaseUrl) {
+        const [frontUpload, backUpload] = await Promise.all([
+          compressCardImageForUpload(extractFrontFile),
+          compressCardImageForUpload(extractBackFile),
+        ]);
         const fd = new FormData();
-        fd.append("front_image", extractFrontFile);
-        fd.append("back_image", extractBackFile);
+        fd.append("front_image", frontUpload);
+        fd.append("back_image", backUpload);
         const headers: Record<string, string> = {};
         if (accessKey.trim()) headers["X-Demo-Key"] = accessKey.trim();
-        const res = await fetch(`${cleanBaseUrl}/api/v1/sodour-yar/extract`, {
-          method: "POST",
-          headers,
-          body: fd,
-          signal: AbortSignal.timeout(180000),
-        });
+        const res = await fetchWithTimeout(
+          `${cleanBaseUrl}/api/v1/sodour-yar/extract`,
+          { method: "POST", headers, body: fd },
+          UPLOAD_TIMEOUT_MS,
+        );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(formatApiError(data, "استخراج مشخصات کارت انجام نشد."));
+          throw new Error(formatHttpError(res.status, data, "استخراج مشخصات کارت انجام نشد."));
         }
         setExtractResult(data as SodorYarExtractResponse);
       } else if (extractSampleMeta) {
@@ -728,11 +871,9 @@ export function SodourYarTab({
         setExtractError("در حال حاضر سرویس خواندن تصویر در دسترس نیست. می‌توانید از نمونه‌های آماده استفاده کنید یا بعداً دوباره تلاش نمایید.");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "خطا در ارتباط با سرویس.";
-      setExtractError(msg);
-      if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
-        onDisconnected();
-      }
+      const { message, disconnected } = classifyUploadError(err);
+      setExtractError(message);
+      if (disconnected) onDisconnected();
     } finally {
       setExtractLoading(false);
     }
@@ -748,9 +889,13 @@ export function SodourYarTab({
     setAuditLoading(true);
     try {
       if (visionReady && cleanBaseUrl) {
+        const [frontUpload, backUpload] = await Promise.all([
+          compressCardImageForUpload(auditFrontFile),
+          compressCardImageForUpload(auditBackFile),
+        ]);
         const fd = new FormData();
-        fd.append("front_image", auditFrontFile);
-        fd.append("back_image", auditBackFile);
+        fd.append("front_image", frontUpload);
+        fd.append("back_image", backUpload);
         fd.append("declared_plate_two_digits", toEnDigits(dPlate.two_digits ?? "").trim());
         fd.append("declared_plate_letter", dPlate.letter ?? "ب");
         fd.append("declared_plate_three_digits", toEnDigits(dPlate.three_digits ?? "").trim());
@@ -765,15 +910,14 @@ export function SodourYarTab({
         const headers: Record<string, string> = {};
         if (accessKey.trim()) headers["X-Demo-Key"] = accessKey.trim();
 
-        const res = await fetch(`${cleanBaseUrl}/api/v1/sodour-yar/audit`, {
-          method: "POST",
-          headers,
-          body: fd,
-          signal: AbortSignal.timeout(180000),
-        });
+        const res = await fetchWithTimeout(
+          `${cleanBaseUrl}/api/v1/sodour-yar/audit`,
+          { method: "POST", headers, body: fd },
+          UPLOAD_TIMEOUT_MS,
+        );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-          throw new Error(formatApiError(data, "بررسی کارت خودرو ناموفق بود."));
+          throw new Error(formatHttpError(res.status, data, "بررسی کارت خودرو ناموفق بود."));
         }
         setAuditResult(data as SodorYarAuditResponse);
       } else if (auditCardOverride || auditSampleMeta) {
@@ -796,11 +940,9 @@ export function SodourYarTab({
         setAuditError("در حال حاضر سرویس بررسی تصویر در دسترس نیست. می‌توانید از نمونه‌های آماده یا ساخت کارت نمونه استفاده کنید.");
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "خطا در ارتباط با سرویس.";
-      setAuditError(msg);
-      if (msg.includes("Failed to fetch") || msg.includes("NetworkError")) {
-        onDisconnected();
-      }
+      const { message, disconnected } = classifyUploadError(err);
+      setAuditError(message);
+      if (disconnected) onDisconnected();
     } finally {
       setAuditLoading(false);
     }
