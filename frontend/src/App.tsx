@@ -408,10 +408,7 @@ export default function App() {
       </main>
 
       <footer className="border-t border-[#2A2A32] bg-[#09090B]">
-        <div className="mx-auto flex max-w-6xl items-center justify-center gap-2.5 px-4 py-5 text-xs text-[#A1A1AA] sm:px-6">
-          <span className="inline-flex h-6 items-center justify-center rounded-md bg-[#FACC15] px-1.5 text-[10px] font-extrabold tracking-tight text-[#09090B]">
-            NHB
-          </span>
+        <div className="mx-auto flex max-w-6xl items-center justify-center px-4 py-5 text-xs text-[#A1A1AA] sm:px-6">
           <span>طراحی و توسعه توسط NHB</span>
         </div>
       </footer>
