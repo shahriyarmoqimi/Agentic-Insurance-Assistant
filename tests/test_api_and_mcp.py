@@ -135,3 +135,26 @@ def test_public_tunnel_cors_auth_ratelimit_and_guards(monkeypatch):
         assert lim.check("203.0.113.1")[0] is True
         assert lim.check("203.0.113.1")[0] is False
         assert lim.check("203.0.113.2")[0] is True
+
+
+def test_render_origin_cors_and_trailing_slash_normalization():
+    from bimeh_ai.config import Settings
+
+    render_origin = "https://agentic-insurance-assistant.onrender.com"
+    normalized = Settings(allowed_origins=f" {render_origin}/ , https://kia8506.github.io/ ").cors_origin_list()
+    assert normalized == [render_origin, "https://kia8506.github.io"]
+
+    with TestClient(app) as client:
+        pre = client.options(
+            "/api/v1/health",
+            headers={
+                "Origin": render_origin,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert pre.status_code == 200
+        assert pre.headers.get("access-control-allow-origin") == render_origin
+
+        resp = client.get("/api/v1/health", headers={"Origin": render_origin})
+        assert resp.status_code == 200
+        assert resp.headers.get("access-control-allow-origin") == render_origin
