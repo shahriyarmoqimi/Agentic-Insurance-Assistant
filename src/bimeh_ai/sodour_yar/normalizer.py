@@ -144,7 +144,24 @@ def normalize_vehicle_type(raw: str | None) -> str | None:
         return "minibus"
     if "اتوبوس" in text or "bus" in text:
         return "bus"
-    if "سواری" in text or "sedan" in text or "hatchback" in text or "suv" in text:
+    if any(
+        tok in text
+        for tok in (
+            "سواری",
+            "تاکسی",
+            "هاچ بک",
+            "هاچبک",
+            "سدان",
+            "شاسی بلند",
+            "کراس اوور",
+            "استیشن",
+            "کوپه",
+            "sedan",
+            "taxi",
+            "hatchback",
+            "suv",
+        )
+    ):
         return "sedan"
     return text
 
@@ -166,22 +183,42 @@ def normalize_vin(raw: str | None) -> str | None:
     return cleaned or None
 
 
+def _parse_bool(raw: Any, default: bool = True) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, str):
+        return raw.strip().lower() not in {"false", "0", "no"}
+    return bool(raw)
+
+
 def normalize_extracted_card(raw: dict[str, Any]) -> ExtractedVehicleCard:
-    is_readable_raw = raw.get("is_readable", True)
-    if isinstance(is_readable_raw, str):
-        is_readable = is_readable_raw.strip().lower() not in {"false", "0", "no"}
-    else:
-        is_readable = bool(is_readable_raw)
+    has_side_flags = ("front_readable" in raw) or ("back_readable" in raw)
+    front_readable = _parse_bool(raw.get("front_readable"), default=True)
+    back_readable = _parse_bool(raw.get("back_readable"), default=True)
+    raw_overall = _parse_bool(raw.get("is_readable"), default=True)
+    is_readable = (front_readable and back_readable and raw_overall) if has_side_flags else raw_overall
+
+    engine_raw = raw.get("engine_number")
+    engine_number = re.sub(r"\s+", "", to_latin_digits(str(engine_raw))).upper() or None if engine_raw else None
+
+    serial_raw = raw.get("serial_number")
+    serial_number = re.sub(r"\D", "", to_latin_digits(str(serial_raw))) or None if serial_raw else None
 
     return ExtractedVehicleCard(
         is_readable=is_readable,
+        front_readable=front_readable,
+        back_readable=back_readable,
         plate=normalize_plate_value(raw.get("plate")),
-        vehicle_type=normalize_vehicle_type(raw.get("vehicle_type")),
-        brand_model=normalize_persian_text(raw.get("brand_model")) or None,
-        usage=normalize_usage(raw.get("usage")),
-        model_year=normalize_year(raw.get("model_year")),
-        color=normalize_persian_text(raw.get("color")) or None,
         vin=normalize_vin(raw.get("vin")),
-        engine_number=normalize_persian_text(raw.get("engine_number")) or None,
-        chassis_number=normalize_persian_text(raw.get("chassis_number")) or None,
+        vehicle_type=normalize_vehicle_type(raw.get("vehicle_type")),
+        system=normalize_persian_text(raw.get("system")) or None,
+        tip=normalize_persian_text(raw.get("tip")) or None,
+        model_year=normalize_year(raw.get("model_year")),
+        capacity=normalize_persian_text(raw.get("capacity")) or None,
+        fuel=normalize_persian_text(raw.get("fuel")) or None,
+        color=normalize_persian_text(raw.get("color")) or None,
+        engine_number=engine_number,
+        chassis_number=normalize_vin(raw.get("chassis_number")),
+        cabin_number=normalize_persian_text(raw.get("cabin_number")) or None,
+        serial_number=serial_number,
     )
