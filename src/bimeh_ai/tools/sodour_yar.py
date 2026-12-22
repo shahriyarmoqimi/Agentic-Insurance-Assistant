@@ -1,4 +1,4 @@
-"""Sodour-Yar Mini-Lab: 100% synthetic vehicle card VLM extraction (qwen3.5:4b) + deterministic cross-field critic."""
+"""Sodour-Yar Mini-Lab: synthetic vehicle card VLM extraction + deterministic cross-field critic."""
 
 from __future__ import annotations
 
@@ -13,7 +13,11 @@ from pydantic import BaseModel, Field
 
 from bimeh_ai.config import settings
 from bimeh_ai.core.jalali import jalali_days_between
-from bimeh_ai.core.ollama_utils import ensure_model_ready
+from bimeh_ai.core.ollama_utils import (
+    ensure_model_ready,
+    fetch_ollama_tags_sync,
+    pick_best_vision_model,
+)
 from bimeh_ai.core.persian import normalize_digits, normalize_persian
 
 
@@ -272,9 +276,19 @@ def extract_card_with_ollama_vlm(
     ollama_host: str | None = None,
     model: str | None = None,
 ) -> SodourYarVerdict:
-    """Runs REAL local vision OCR via Ollama (qwen3.5:4b multimodal) and validates with deterministic critic."""
+    """Runs real local vision OCR via Ollama (defaulting to settings.ollama_vision_model) and validates deterministically."""
     host = (ollama_host or settings.ollama_host).rstrip("/")
-    mdl = model or settings.ollama_vision_model
+    mdl = (model or "").strip()
+    if not mdl:
+        ok_tags, installed, _ = fetch_ollama_tags_sync(host, timeout=2.5)
+        mdl = (
+            pick_best_vision_model(
+                installed,
+                [settings.ollama_vision_model, "gemma4:12b-it-qat", "qwen2.5vl:7b", "qwen3.5:4b", settings.ollama_benchmark_model],
+            )
+            if ok_tags
+            else None
+        ) or settings.ollama_vision_model
     img_b64 = base64.b64encode(image_path.read_bytes()).decode("ascii")
 
     prompt = (
@@ -296,14 +310,17 @@ def extract_card_with_ollama_vlm(
         "stream": False,
         "format": "json",
         "keep_alive": settings.ollama_keep_alive,
-        "options": {"temperature": 0.0, "num_ctx": 4096, "num_predict": 512, "repeat_penalty": 1.1},
+        "options": {"temperature": 0.0, "num_ctx": 2048, "num_predict": 512, "repeat_penalty": 1.1},
         "messages": [{"role": "user", "content": prompt, "images": [img_b64]}],
     }
-    if "qwen3" in mdl.lower():
-        payload["think"] = False
+    if settings.ollama_vlm_think is not None:
+        payload["think"] = settings.ollama_vlm_think
     ensure_model_ready(host, mdl)
     t0 = time.perf_counter()
     resp = requests.post(f"{host}/api/chat", json=payload, timeout=settings.ollama_timeout_sec)
+    if resp.status_code == 400 and "think" in payload and "think" in resp.text.lower():
+        payload.pop("think")
+        resp = requests.post(f"{host}/api/chat", json=payload, timeout=settings.ollama_timeout_sec)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     if resp.status_code != 200:
         raise RuntimeError(f"Ollama VLM HTTP {resp.status_code}: {resp.text[:250]}")
