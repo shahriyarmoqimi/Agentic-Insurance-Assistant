@@ -2,6 +2,7 @@ import { ArrowUpLeft, BookOpen, CheckCircle2, Loader2, PhoneCall, Send, X } from
 import { useMemo, useState } from "react";
 import { runBrowserAgent } from "../lib/browserEngine";
 import type { AgentResponse, StudioBundle } from "../types";
+import { SafeMarkdown } from "./SafeMarkdown";
 
 const SAMPLE_QUESTIONS = [
   "موتورم از سال ۹۸ تا الان بیمه نشده؛ جریمه دیرکرد آن چطور محاسبه می‌شود؟",
@@ -217,9 +218,7 @@ export function PlaygroundTab({
             )}
           </div>
 
-          <p className="whitespace-pre-line text-[15px] leading-8 text-[#F4F4F5]">
-            {response.answer_fa}
-          </p>
+          <SafeMarkdown content={response.answer_fa} />
 
           {response.needs_human_escalation && (
             <div className="status-warn flex items-start gap-2.5 rounded-xl p-4 text-xs leading-6">
