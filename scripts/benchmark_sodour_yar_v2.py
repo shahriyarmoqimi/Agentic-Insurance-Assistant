@@ -1,4 +1,4 @@
-"""Runs the live Sodor-Yar v2 7-case Golden Set GPU benchmark against local Ollama (qwen2.5vl:7b)."""
+"""Runs the live Sodor-Yar 8-case two-sided Golden Set GPU benchmark against local Ollama."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import asyncio
 import json
 import statistics
 import sys
-from pathlib import Path
 
 from bimeh_ai.config import settings
 from bimeh_ai.sodour_yar.pipeline import run_audit
@@ -21,15 +20,18 @@ async def run_benchmark() -> int:
 
     # Warm-up run so cold model load does not skew latency metrics
     first = cases[0]
-    first_img = (cards_dir / f"{first['case_id']}.jpg").read_bytes()
-    warmup = await run_audit(first_img, DeclaredPolicyForm(**first["declared_form"]))
+    warmup = await run_audit(
+        (cards_dir / f"{first['case_id']}_front.jpg").read_bytes(),
+        (cards_dir / f"{first['case_id']}_back.jpg").read_bytes(),
+        DeclaredPolicyForm(**first["declared_form"]),
+    )
     model_used = warmup.model_used or settings.ollama_vision_model
     print(
         f"Warm-up ({first['case_id']} | model={model_used}): "
         f"total={warmup.timing.total_ms:.0f}ms (vlm={warmup.timing.vlm_ms:.0f}ms)\n"
     )
 
-    header = f"{'CASE ID':<27} {'VERDICT':<16} {'EXPECTED':<16} {'VLM(ms)':>9} {'TOTAL(ms)':>10} {'STATUS':>8}"
+    header = f"{'CASE ID':<30} {'VERDICT':<16} {'EXPECTED':<16} {'VLM(ms)':>9} {'TOTAL(ms)':>10} {'STATUS':>8}"
     print(header)
     print("-" * len(header))
 
@@ -40,9 +42,11 @@ async def run_benchmark() -> int:
     case_records: list[dict] = []
 
     for case in cases:
-        img_bytes = (cards_dir / f"{case['case_id']}.jpg").read_bytes()
+        cid = case["case_id"]
+        front_bytes = (cards_dir / f"{cid}_front.jpg").read_bytes()
+        back_bytes = (cards_dir / f"{cid}_back.jpg").read_bytes()
         form = DeclaredPolicyForm(**case["declared_form"])
-        res = await run_audit(img_bytes, form)
+        res = await run_audit(front_bytes, back_bytes, form)
 
         expected_verdict = case["expected_verdict"]
         expected_codes = set(case["expected_error_codes"])
@@ -54,7 +58,7 @@ async def run_benchmark() -> int:
             passed += 1
         else:
             failures.append(
-                f"{case['case_id']}: expected verdict={expected_verdict} codes={sorted(expected_codes)} "
+                f"{cid}: expected verdict={expected_verdict} codes={sorted(expected_codes)} "
                 f"| got verdict={res.verdict} codes={sorted(actual_codes)} "
                 f"| card={res.extracted_card.model_dump()}"
             )
@@ -63,7 +67,7 @@ async def run_benchmark() -> int:
         total_times.append(res.timing.total_ms)
         case_records.append(
             {
-                "case_id": case["case_id"],
+                "case_id": cid,
                 "expected_verdict": expected_verdict,
                 "actual_verdict": res.verdict,
                 "expected_error_codes": sorted(expected_codes),
@@ -74,7 +78,7 @@ async def run_benchmark() -> int:
             }
         )
         print(
-            f"{case['case_id']:<27} {res.verdict:<16} {expected_verdict:<16} "
+            f"{cid:<30} {res.verdict:<16} {expected_verdict:<16} "
             f"{res.timing.vlm_ms:>9.1f} {res.timing.total_ms:>10.1f} {status:>8}"
         )
 

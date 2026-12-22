@@ -1,11 +1,13 @@
-"""Comprehensive tests for integrated Sodor-Yar v2 (normalizer, preprocessor, 9 rules, renderer, API & MCP)."""
+"""Comprehensive tests for integrated Sodor-Yar two-sided smart card engine (API, MCP, rules & VLM)."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import io
+import json
 
+import httpx
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -13,18 +15,20 @@ import bimeh_ai.api.main as api_main
 import bimeh_ai.mcp_server.server as mcp_server
 import bimeh_ai.sodour_yar.pipeline as sy_pipeline
 from bimeh_ai.config import settings
-from bimeh_ai.core.ollama_utils import pick_best_chat_model, pick_best_vision_model
-from bimeh_ai.sodour_yar.card_renderer import render_vehicle_card_bytes
+from bimeh_ai.core.ollama_utils import is_vision_model_name, pick_best_chat_model, pick_best_vision_model
+from bimeh_ai.sodour_yar.card_renderer import render_vehicle_card_pair_bytes
 from bimeh_ai.sodour_yar.golden_set import load_golden_cases
 from bimeh_ai.sodour_yar.normalizer import (
     classify_plate_letter,
     normalize_extracted_card,
+    normalize_vehicle_type,
     normalize_year,
     parse_plate_string,
 )
-from bimeh_ai.sodour_yar.preprocessor import preprocess_image
+from bimeh_ai.sodour_yar.preprocessor import preprocess_card_pair, preprocess_image
 from bimeh_ai.sodour_yar.rule_engine import evaluate_pre_issuance
 from bimeh_ai.sodour_yar.schemas import DeclaredPolicyForm, ExtractedVehicleCard, PlateParts
+from bimeh_ai.sodour_yar.vlm_extractor import _call_vlm, _resolve_front_plate
 
 
 def _codes(discrepancies) -> set[str]:
@@ -35,19 +39,20 @@ def _plate(two: str, letter: str, three: str, iran: str) -> PlateParts:
     return PlateParts(two_digits=two, letter=letter, three_digits=three, iran_code=iran)
 
 
-def _dummy_jpeg_bytes(size: tuple[int, int] = (320, 200)) -> bytes:
+def _dummy_jpeg_bytes(size: tuple[int, int] = (320, 200), color=(255, 255, 255)) -> bytes:
     buf = io.BytesIO()
-    Image.new("RGB", size, color=(255, 255, 255)).save(buf, format="JPEG")
+    Image.new("RGB", size, color=color).save(buf, format="JPEG")
     return buf.getvalue()
 
 
 def test_model_picker_prefers_installed_laptop_models():
-    installed = ["qwen3.5-9b:latest", "qwen2.5vl:7b"]
+    installed = ["qwen3.5-9b:latest", "gemma4:12b-it-qat", "qwen2.5vl:7b"]
+    assert is_vision_model_name("gemma4:12b-it-qat") is True
     assert pick_best_chat_model(installed, ["qwen3.5-9b", "qwen3.5:4b"]) == "qwen3.5-9b"
-    assert pick_best_vision_model(installed, ["qwen2.5vl:7b", "qwen3.5:4b"]) == "qwen2.5vl:7b"
+    assert pick_best_vision_model(installed, ["gemma4:12b-it-qat", "qwen2.5vl:7b"]) == "gemma4:12b-it-qat"
 
 
-def test_preprocessor_downscales_rgba_and_preserves_small():
+def test_preprocessor_downscales_rgba_and_pair():
     buf = io.BytesIO()
     Image.new("RGBA", (1680, 1000), color=(120, 180, 220, 255)).save(buf, format="PNG")
     b64, ms = preprocess_image(buf.getvalue())
@@ -58,12 +63,13 @@ def test_preprocessor_downscales_rgba_and_preserves_small():
     assert decoded.width == settings.sodour_yar_max_image_width
     assert decoded.height == 500
 
-    small_b64, _ = preprocess_image(_dummy_jpeg_bytes((400, 300)))
-    small_decoded = Image.open(io.BytesIO(base64.b64decode(small_b64)))
-    assert small_decoded.size == (400, 300)
+    fb64, bb64, pair_ms = preprocess_card_pair(_dummy_jpeg_bytes((400, 300)), _dummy_jpeg_bytes((500, 315)))
+    assert pair_ms >= 0
+    assert Image.open(io.BytesIO(base64.b64decode(fb64))).size == (400, 300)
+    assert Image.open(io.BytesIO(base64.b64decode(bb64))).size == (500, 315)
 
 
-def test_normalizer_and_all_7_golden_rules_offline():
+def test_normalizer_and_all_8_golden_rules_offline():
     assert normalize_year("مدل1401") == 1401
     assert parse_plate_string("۱۲-ت-۳۴۵-ایران-۲۲") == _plate("12", "ت", "345", "22")
     assert classify_plate_letter("ت") == "taxi"
@@ -71,102 +77,163 @@ def test_normalizer_and_all_7_golden_rules_offline():
     assert classify_plate_letter("ک") == "agricultural"
     assert classify_plate_letter("ا") == "government"
     assert classify_plate_letter("ب") is None
+    for label in ("سواری-هاچ بک", "هاچ بک", "هاچبک", "سدان", "تاکسی", "سواری تاکسی", "taxi"):
+        assert normalize_vehicle_type(label) == "sedan"
 
     golden = load_golden_cases()
-    assert len(golden) == 7
+    assert len(golden) == 8
     for case in golden:
         gt = dict(case["ground_truth_card"])
-        if case["case_id"] == "CASE_03_HIDDEN_PUBLIC":
-            gt["usage"] = None
         if case["case_id"] == "CASE_07_BLURRY_CARD":
-            card = ExtractedVehicleCard(is_readable=False)
+            card = ExtractedVehicleCard(is_readable=False, front_readable=False, back_readable=False)
         else:
-            card = normalize_extracted_card({"is_readable": True, **gt})
+            card = normalize_extracted_card({"is_readable": True, "front_readable": True, "back_readable": True, **gt})
         form = DeclaredPolicyForm(**case["declared_form"])
         verdict, issues = evaluate_pre_issuance(card, form, current_jalali_year=1405)
         assert verdict == case["expected_verdict"], f"{case['case_id']} verdict mismatch"
         assert _codes(issues) == set(case["expected_error_codes"]), f"{case['case_id']} codes mismatch"
         assert all(i.message.isascii() and i.message_fa for i in issues)
 
+    # Single-side unreadable checks
+    base_form = DeclaredPolicyForm(
+        declared_plate=_plate("12", "ب", "345", "66"),
+        declared_usage="personal",
+        declared_model_year=1401,
+        declared_vehicle_type="sedan",
+        declared_discount_years=3,
+        declared_discount_percent=15,
+    )
+    vf, if_ = evaluate_pre_issuance(
+        ExtractedVehicleCard(is_readable=False, front_readable=False, back_readable=True),
+        base_form,
+        current_jalali_year=1405,
+    )
+    assert vf == "FLAG_FOR_REVIEW" and if_[0].card_value == "front_unreadable"
 
-def test_card_renderer_handles_occlude_blur_and_none_fields():
-    jpeg = render_vehicle_card_bytes(
+    vb, ib = evaluate_pre_issuance(
+        ExtractedVehicleCard(is_readable=False, front_readable=True, back_readable=False),
+        base_form,
+        current_jalali_year=1405,
+    )
+    assert vb == "FLAG_FOR_REVIEW" and ib[0].card_value == "back_unreadable"
+
+
+def test_resolve_front_plate_and_vlm_think_fallback(monkeypatch):
+    expected = {"two_digits": "12", "letter": "ب", "three_digits": "345", "iran_code": "66"}
+    for sample in ("۱۲ ب ۳۴۵ ۶۶", "۱۲ ب ۳۴۵ ایران ۶۶", "۳۴۵ ب ۱۲ ۶۶", "۶۶ ۳۴۵ ب ۱۲", "۶۶ ۱۲ ب ۳۴۵"):
+        assert _resolve_front_plate({"plate_raw_ltr": sample, "plate": {}}) == expected
+
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen.append(body)
+        if "think" in body:
+            return httpx.Response(400, json={"error": "does not support thinking"})
+        return httpx.Response(200, json={"message": {"content": '{"ok": true}'}})
+
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await _call_vlm(client, "http://localhost:11434/api/chat", "qwen2.5vl:7b", "dGVzdA==", "p", {"type": "object"}, num_predict=16)
+
+    monkeypatch.setattr(settings, "ollama_vlm_think", False)
+    assert asyncio.run(_run()) == {"ok": True}
+    assert len(seen) == 2 and seen[0]["think"] is False and "think" not in seen[1]
+
+    seen.clear()
+    monkeypatch.setattr(settings, "ollama_vlm_think", None)
+    assert asyncio.run(_run()) == {"ok": True}
+    assert len(seen) == 1 and "think" not in seen[0]
+
+
+def test_card_renderer_pair_generates_front_and_back():
+    front, back = render_vehicle_card_pair_bytes(
         {
             "plate": {"two_digits": "44", "letter": "ت", "three_digits": "210", "iran_code": "11"},
             "vehicle_type": "سواری",
-            "brand_model": "سمند سورن",
-            "usage": None,
+            "system": "ایران خودرو",
+            "tip": "SAMAND SOREN",
             "model_year": 1400,
+            "capacity": "جمعا ۵ نفر",
+            "fuel": "دوگانه سوز",
             "color": "زرد",
             "vin": "NAZ91123456789034",
             "engine_number": "14800112233",
             "chassis_number": "NAZ91123456789034",
+            "cabin_number": "-",
+            "serial_number": "61069180247",
         },
-        effects={"occlude_usage": True, "heavy_blur": True},
+        effects={"heavy_blur_front": True, "heavy_blur_back": False},
     )
-    img = Image.open(io.BytesIO(jpeg))
-    assert img.size == (1000, 630)
-    assert img.format == "JPEG"
+    for raw in (front, back):
+        img = Image.open(io.BytesIO(raw))
+        assert img.size == (1000, 630)
+        assert img.format == "JPEG"
 
 
 def test_sodour_yar_v2_api_endpoints_and_aliases(monkeypatch):
-    async def _fake_extract(_b64: str, model: str | None = None):
+    async def _fake_extract_pair(_front_b64: str, _back_b64: str, model: str | None = None):
         return (
             {
+                "front_readable": True,
+                "back_readable": True,
                 "is_readable": True,
                 "plate": {"two_digits": "۴۴", "letter": "ت", "three_digits": "۲۱۰", "iran_code": "۱۱"},
-                "vehicle_type": "سواری",
-                "brand_model": "سمند سورن",
-                "usage": "تاکسی",
-                "model_year": 1400,
-                "color": "زرد",
                 "vin": "NAZ91123456789034",
+                "vehicle_type": "سواری-هاچ بک",
+                "system": "ایران خودرو",
+                "tip": "SAMAND SOREN",
+                "model_year": 1400,
+                "capacity": "جمعا ۵ نفر",
+                "fuel": "دوگانه سوز",
+                "color": "زرد",
+                "engine_number": "14800112233",
+                "chassis_number": "NAS99999999999999",
+                "cabin_number": "-",
+                "serial_number": "61069180247",
             },
             18.5,
-            "qwen2.5vl:7b",
+            "gemma4:12b-it-qat",
         )
 
-    monkeypatch.setattr(sy_pipeline, "extract_card_raw", _fake_extract)
+    monkeypatch.setattr(sy_pipeline, "extract_card_pair_raw", _fake_extract_pair)
     monkeypatch.setattr(settings, "demo_access_key", "")
     api_main._build_guards()
 
     with TestClient(api_main.app) as client:
-        # Articles listing
-        arts = client.get("/api/v1/articles?limit=5")
-        assert arts.status_code == 200
-        assert isinstance(arts.json(), list)
-
-        # Golden cases
         gc = client.get("/api/v1/sodour-yar/golden-cases")
         assert gc.status_code == 200
-        assert len(gc.json()) == 7
+        assert len(gc.json()) == 8
 
-        # Generate card (primary + alias)
+        # Generate card pair (primary + alias)
         for path in ("/api/v1/sodour-yar/generate-card", "/v1/generate-card"):
             r = client.post(
                 path,
                 json={"plate": {"two_digits": "12", "letter": "ب", "three_digits": "345", "iran_code": "66"}},
             )
             assert r.status_code == 200
-            assert r.headers["content-type"] == "image/jpeg"
+            body = r.json()
+            assert body["mime_type"] == "image/jpeg"
+            assert body["front_image_base64"] and body["back_image_base64"]
 
-        # Invalid plate rejected
         bad_gen = client.post(
             "/api/v1/sodour-yar/generate-card",
             json={"plate": {"two_digits": "1", "letter": "ب", "three_digits": "345", "iran_code": "66"}},
         )
         assert bad_gen.status_code == 400
 
-        # Extract (primary + alias)
+        pair_files = {
+            "front_image": ("front.jpg", _dummy_jpeg_bytes(), "image/jpeg"),
+            "back_image": ("back.jpg", _dummy_jpeg_bytes(), "image/jpeg"),
+        }
         for path in ("/api/v1/sodour-yar/extract", "/v1/extract"):
-            r = client.post(path, files={"image": ("card.jpg", _dummy_jpeg_bytes(), "image/jpeg")})
+            r = client.post(path, files=pair_files)
             assert r.status_code == 200
             body = r.json()
-            assert body["extracted_card"]["usage"] == "taxi"
+            assert body["extracted_card"]["vehicle_type"] == "sedan"
             assert body["extracted_card"]["plate"]["letter"] == "ت"
-            assert body["model_used"] == "qwen2.5vl:7b"
+            assert body["model_used"] == "gemma4:12b-it-qat"
 
-        # Audit (primary + alias)
         audit_form = {
             "declared_plate_two_digits": "44",
             "declared_plate_letter": "ت",
@@ -180,34 +247,39 @@ def test_sodour_yar_v2_api_endpoints_and_aliases(monkeypatch):
             "has_previous_policy_transfer": "false",
         }
         for path in ("/api/v1/sodour-yar/audit", "/v1/audit"):
-            r = client.post(path, files={"image": ("card.jpg", _dummy_jpeg_bytes(), "image/jpeg")}, data=audit_form)
+            r = client.post(path, files=pair_files, data=audit_form)
             assert r.status_code == 200
             body = r.json()
             assert body["verdict"] == "REJECT"
-            assert {"ERR_USAGE_MISMATCH", "ERR_PLATE_USAGE_CONFLICT"} <= _codes(
+            assert {"ERR_VIN_CHASSIS_MISMATCH", "ERR_PLATE_USAGE_CONFLICT"} <= _codes(
                 [type("D", (), d) for d in body["discrepancies"]]
             )
             assert all(d["message_fa"] for d in body["discrepancies"])
 
-        # Corrupted upload returns 400
         bad_img = client.post(
             "/api/v1/sodour-yar/audit",
-            files={"image": ("bad.txt", b"not-an-image", "text/plain")},
+            files={
+                "front_image": ("bad.txt", b"not-an-image", "text/plain"),
+                "back_image": ("back.jpg", _dummy_jpeg_bytes(), "image/jpeg"),
+            },
             data=audit_form,
         )
         assert bad_img.status_code == 400
 
-        # Deterministic field re-evaluation endpoint
         eval_resp = client.post(
             "/api/v1/sodour-yar/evaluate-fields",
             json={
                 "extracted_card": {
                     "is_readable": True,
+                    "front_readable": True,
+                    "back_readable": True,
                     "plate": {"two_digits": "12", "letter": "ب", "three_digits": "345", "iran_code": "66"},
+                    "vin": "NAAP03EE4HJ505980",
                     "vehicle_type": "sedan",
-                    "usage": "personal",
+                    "system": "پژو",
+                    "tip": "206TU3",
                     "model_year": 1401,
-                    "vin": "NAZ84123456789012",
+                    "chassis_number": "NAAP03EE4HJ505980",
                 },
                 "declared_form": {
                     "declared_plate": {"two_digits": "12", "letter": "ب", "three_digits": "345", "iran_code": "66"},
@@ -224,7 +296,6 @@ def test_sodour_yar_v2_api_endpoints_and_aliases(monkeypatch):
         assert eval_resp.status_code == 200
         assert eval_resp.json()["verdict"] == "PASS"
 
-        # CORS allows shahriyarmoqimi.github.io
         pre = client.options(
             "/api/v1/sodour-yar/audit",
             headers={
@@ -248,31 +319,38 @@ def test_mcp_registers_all_11_tools_and_sodour_yar_v2(monkeypatch, tmp_path):
     }.issubset(names)
     assert len(names) >= 11
 
-    async def _fake_extract(_b64: str, model: str | None = None):
+    async def _fake_extract_pair(_front_b64: str, _back_b64: str, model: str | None = None):
         return (
             {
+                "front_readable": True,
+                "back_readable": True,
                 "is_readable": True,
                 "plate": {"two_digits": "12", "letter": "ب", "three_digits": "345", "iran_code": "66"},
-                "vehicle_type": "سواری",
-                "usage": "شخصی",
+                "vin": "NAAP03EE4HJ505980",
+                "vehicle_type": "سواری-هاچ بک",
+                "system": "پژو",
+                "tip": "206TU3",
                 "model_year": 1401,
-                "vin": "NAZ84123456789012",
+                "chassis_number": "NAAP03EE4HJ505980",
             },
             11.0,
-            "qwen2.5vl:7b",
+            "gemma4:12b-it-qat",
         )
 
-    monkeypatch.setattr(sy_pipeline, "extract_card_raw", _fake_extract)
-    img_path = tmp_path / "card.jpg"
-    img_path.write_bytes(_dummy_jpeg_bytes())
+    monkeypatch.setattr(sy_pipeline, "extract_card_pair_raw", _fake_extract_pair)
+    front_path = tmp_path / "front.jpg"
+    back_path = tmp_path / "back.jpg"
+    front_path.write_bytes(_dummy_jpeg_bytes())
+    back_path.write_bytes(_dummy_jpeg_bytes())
 
-    ext = asyncio.run(mcp_server.tool_sodour_yar_extract(str(img_path)))
-    assert ext["extracted_card"]["usage"] == "personal"
-    assert ext["model_used"] == "qwen2.5vl:7b"
+    ext = asyncio.run(mcp_server.tool_sodour_yar_extract(str(front_path), str(back_path)))
+    assert ext["extracted_card"]["vehicle_type"] == "sedan"
+    assert ext["model_used"] == "gemma4:12b-it-qat"
 
     aud = asyncio.run(
         mcp_server.tool_sodour_yar_audit(
-            image_path=str(img_path),
+            front_image_path=str(front_path),
+            back_image_path=str(back_path),
             declared_plate_two_digits="12",
             declared_plate_letter="ب",
             declared_plate_three_digits="345",

@@ -38,9 +38,9 @@ const MCP_TOOLS = [
   ["bimeh.redact_iranian_pii", "ماسک‌سازی کد ملی (Mod-11)، موبایل، پلاک، شبا و ایمیل"],
   ["bimeh.validate_jsonld", "اعتبارسنجی قطعی اسکیمای FAQPage و مهار نشت پرامپت"],
   ["bimeh.sodour_yar_validate_card", "کنترل منطقی فیلدهای کارت خودرو پیش از ارسال به میز صدور فناوران"],
-  ["bimeh.sodour_yar_health", "بررسی سلامت صدور-یار و دسترسی به مدل بینایی Qwen2.5-VL روی Ollama"],
-  ["bimeh.sodour_yar_extract_card", "استخراج مستقیم پلاک ۴بخشی و مشخصات کارت خودرو از تصویر با VLM محلی"],
-  ["bimeh.sodour_yar_audit_pre_issuance", "ممیزی کامل ۹ قاعده‌ای تصویر کارت خودرو در برابر فرم اظهارشده متقاضی"],
+  ["bimeh.sodour_yar_health", "بررسی سلامت صدور-یار و دسترسی به مدل بینایی محلی (پیش‌فرض gemma4:12b-it-qat) روی Ollama"],
+  ["bimeh.sodour_yar_extract_card", "استخراج مستقیم پلاک ۴بخشی و مشخصات از روی/پشت کارت خودرو با VLM محلی"],
+  ["bimeh.sodour_yar_audit_pre_issuance", "ممیزی کامل ۹ قاعده‌ای تصاویر روی/پشت کارت خودرو در برابر فرم اظهارشده متقاضی"],
 ];
 
 export function SidecarTab({ onToast }: { onToast: (msg: string) => void }) {

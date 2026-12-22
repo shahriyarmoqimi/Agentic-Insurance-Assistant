@@ -36,3 +36,16 @@ def preprocess_image(image_bytes: bytes, *, max_width: int | None = None, jpeg_q
 
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
     return b64, elapsed_ms
+
+
+def preprocess_card_pair(
+    front_bytes: bytes,
+    back_bytes: bytes,
+    *,
+    max_width: int | None = None,
+    jpeg_quality: int | None = None,
+) -> tuple[str, str, float]:
+    """Preprocess both front and back vehicle card images and return (front_b64, back_b64, total_ms)."""
+    front_b64, ms_front = preprocess_image(front_bytes, max_width=max_width, jpeg_quality=jpeg_quality)
+    back_b64, ms_back = preprocess_image(back_bytes, max_width=max_width, jpeg_quality=jpeg_quality)
+    return front_b64, back_b64, round(ms_front + ms_back, 2)

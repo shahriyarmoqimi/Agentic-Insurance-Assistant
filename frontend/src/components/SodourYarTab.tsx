@@ -18,7 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   evaluatePreIssuanceClient,
   normalizePlateClient,
-  renderSyntheticCardCanvasBlob,
+  renderSyntheticCardPairCanvasBlobs,
   validateVehicleCardClient,
 } from "../lib/browserEngine";
 import { copyToClipboard, toEnDigits, toFaDigits } from "../lib/persian";
@@ -45,12 +45,30 @@ const FA_TO_EN_USAGE: Record<string, string> = {
 };
 
 const FA_TO_EN_TYPE: Record<string, string> = {
+  "سواری-هاچ بک": "sedan",
+  "هاچ بک": "sedan",
   "سواری": "sedan",
+  "تاکسی": "sedan",
   "وانت": "pickup",
   "کامیون": "truck",
   "اتوبوس": "bus",
   "موتورسیکلت": "motorcycle",
 };
+
+function inferUsageFromPlateLetter(letter: string | null | undefined): string {
+  if (letter === "ت") return "taxi";
+  if (letter === "ع") return "public";
+  if (letter === "ک") return "agricultural";
+  if (letter === "الف") return "government";
+  return "personal";
+}
+
+function base64ToJpegBlob(b64: string): Blob {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: "image/jpeg" });
+}
 
 const GEN_PRESETS: Record<
   string,
@@ -58,86 +76,110 @@ const GEN_PRESETS: Record<
     label: string;
     plate: [string, string, string, string];
     vehicle_type: string;
-    usage: string;
-    brand_model: string;
+    system: string;
+    tip: string;
     color: string;
     model_year: number;
+    capacity: string;
+    fuel: string;
     vin: string;
     engine_number: string;
     chassis_number: string;
-    occlude_usage: boolean;
-    heavy_blur: boolean;
+    cabin_number: string;
+    serial_number: string;
+    heavy_blur_front: boolean;
+    heavy_blur_back: boolean;
   }
 > = {
   clean: {
-    label: "سواری تمیز",
+    label: "هاچ‌بک تمیز",
     plate: ["12", "ب", "345", "66"],
-    vehicle_type: "سواری",
-    usage: "شخصی",
-    brand_model: "پژو ۲۰۷",
-    color: "سفید",
+    vehicle_type: "سواری-هاچ بک",
+    system: "پژو",
+    tip: "206TU3",
+    color: "سفید روغنی",
     model_year: 1401,
-    vin: "NAZ84123456789012",
-    engine_number: "12401987654",
-    chassis_number: "NAZ84123456789012",
-    occlude_usage: false,
-    heavy_blur: false,
+    capacity: "جمعا ۵ نفر",
+    fuel: "بنزین",
+    vin: "NAAP03EE4HJ505980",
+    engine_number: "165A0135456",
+    chassis_number: "NAAP03EE4HJ505980",
+    cabin_number: "-",
+    serial_number: "61069180246",
+    heavy_blur_front: false,
+    heavy_blur_back: false,
   },
   taxi: {
     label: "تاکسی (زرد)",
     plate: ["44", "ت", "210", "11"],
     vehicle_type: "سواری",
-    usage: "تاکسی",
-    brand_model: "سمند سورن",
+    system: "ایران خودرو",
+    tip: "SAMAND SOREN",
     color: "زرد",
     model_year: 1400,
+    capacity: "جمعا ۵ نفر",
+    fuel: "دوگانه سوز",
     vin: "NAZ91123456789034",
     engine_number: "14800112233",
     chassis_number: "NAZ91123456789034",
-    occlude_usage: false,
-    heavy_blur: false,
+    cabin_number: "-",
+    serial_number: "61069180247",
+    heavy_blur_front: false,
+    heavy_blur_back: false,
   },
   public: {
-    label: "عمومی مخدوش",
+    label: "پلاک عمومی",
     plate: ["22", "ع", "555", "77"],
     vehicle_type: "سواری",
-    usage: "عمومی",
-    brand_model: "پژو ۴۰۵",
+    system: "ایران خودرو",
+    tip: "405GLX",
     color: "نقره‌ای",
     model_year: 1399,
+    capacity: "جمعا ۵ نفر",
+    fuel: "بنزین",
     vin: "NAZ77123456789056",
     engine_number: "11900445566",
     chassis_number: "NAZ77123456789056",
-    occlude_usage: true,
-    heavy_blur: false,
+    cabin_number: "-",
+    serial_number: "61069180248",
+    heavy_blur_front: false,
+    heavy_blur_back: false,
   },
-  pickup: {
-    label: "وانت باری",
-    plate: ["12", "ج", "345", "66"],
-    vehicle_type: "وانت",
-    usage: "باری",
-    brand_model: "نیسان زامیاد",
-    color: "آبی",
-    model_year: 1398,
-    vin: "NAS66123456789011",
-    engine_number: "13980776655",
-    chassis_number: "NAS66123456789011",
-    occlude_usage: false,
-    heavy_blur: false,
+  mismatch: {
+    label: "مغایرت VIN و شاسی",
+    plate: ["75", "ج", "894", "77"],
+    vehicle_type: "سواری-هاچ بک",
+    system: "پژو",
+    tip: "206TU3",
+    color: "سفید روغنی",
+    model_year: 1396,
+    capacity: "جمعا ۵ نفر",
+    fuel: "بنزین",
+    vin: "NAAP03EE4HJ505980",
+    engine_number: "165A0135456",
+    chassis_number: "NAS99999999999999",
+    cabin_number: "-",
+    serial_number: "61069180253",
+    heavy_blur_front: false,
+    heavy_blur_back: false,
   },
   blur: {
     label: "تار و پرنور",
     plate: ["63", "س", "901", "33"],
     vehicle_type: "سواری",
-    usage: "شخصی",
-    brand_model: "کوییک",
+    system: "سایپا",
+    tip: "QUICK R",
     color: "سفید",
     model_year: 1402,
+    capacity: "جمعا ۵ نفر",
+    fuel: "بنزین",
     vin: "NAS33123456789022",
     engine_number: "14020332211",
     chassis_number: "NAS33123456789022",
-    occlude_usage: false,
-    heavy_blur: true,
+    cabin_number: "-",
+    serial_number: "61069180252",
+    heavy_blur_front: true,
+    heavy_blur_back: true,
   },
 };
 
@@ -258,14 +300,22 @@ function CardSpecsGrid({
 }) {
   const fields: Array<[string, string, boolean]> = [
     ["نوع خودرو", fmtLabel(card.vehicle_type), false],
-    ["کاربری", fmtLabel(card.usage), false],
-    ["تیپ / مدل", card.brand_model || "—", false],
+    ["سیستم (سازنده)", card.system || "—", false],
+    ["تیپ", card.tip || "—", true],
     ["سال ساخت (شمسی)", card.model_year !== null && card.model_year !== undefined ? String(card.model_year) : "—", false],
+    ["ظرفیت", card.capacity || "—", false],
+    ["سوخت", card.fuel || "—", false],
     ["رنگ", card.color || "—", false],
-    ["وضعیت خوانایی", card.is_readable ? "خوانا (Legible)" : "ناخوانا (Unreadable)", false],
-    ["VIN", card.vin || "—", true],
+    [
+      "وضعیت خوانایی",
+      `رو: ${card.front_readable ? "خوانا" : "ناخوانا"} | پشت: ${card.back_readable ? "خوانا" : "ناخوانا"}`,
+      false,
+    ],
+    ["VIN (روی کارت)", card.vin || "—", true],
+    ["شماره شاسی (پشت کارت)", card.chassis_number || "—", true],
     ["شماره موتور", card.engine_number || "—", true],
-    ["شماره شاسی", card.chassis_number || "—", true],
+    ["اتاق", card.cabin_number || "—", true],
+    ["شماره مسلسل", card.serial_number || "—", true],
   ];
   return (
     <div className="space-y-3">
@@ -435,35 +485,59 @@ export function SodourYarTab({
   const gpuReady = sidecarConnected && visionAvailable;
   const cleanApiBase = sidecarUrl.trim().replace(/\/$/, "");
 
-  // --- Shared helper for file validation + safe ObjectURL lifecycle ---
-  const [auditFile, setAuditFile] = useState<File | null>(null);
-  const [auditPreview, setAuditPreview] = useState<string | null>(null);
+  // --- Shared helper for dual front/back file validation + safe ObjectURL lifecycle ---
+  const [auditFrontFile, setAuditFrontFile] = useState<File | null>(null);
+  const [auditBackFile, setAuditBackFile] = useState<File | null>(null);
+  const [auditFrontPreview, setAuditFrontPreview] = useState<string | null>(null);
+  const [auditBackPreview, setAuditBackPreview] = useState<string | null>(null);
   const [auditGoldenMeta, setAuditGoldenMeta] = useState<SodorYarGoldenCase | null>(null);
   const [auditGeneratedCard, setAuditGeneratedCard] = useState<ExtractedVehicleCard | null>(null);
 
-  const [extractFile, setExtractFile] = useState<File | null>(null);
-  const [extractPreview, setExtractPreview] = useState<string | null>(null);
+  const [extractFrontFile, setExtractFrontFile] = useState<File | null>(null);
+  const [extractBackFile, setExtractBackFile] = useState<File | null>(null);
+  const [extractFrontPreview, setExtractFrontPreview] = useState<string | null>(null);
+  const [extractBackPreview, setExtractBackPreview] = useState<string | null>(null);
   const [extractGoldenMeta, setExtractGoldenMeta] = useState<SodorYarGoldenCase | null>(null);
 
   useEffect(() => {
-    if (!auditFile) {
-      setAuditPreview(null);
+    if (!auditFrontFile) {
+      setAuditFrontPreview(null);
       return;
     }
-    const u = URL.createObjectURL(auditFile);
-    setAuditPreview(u);
+    const u = URL.createObjectURL(auditFrontFile);
+    setAuditFrontPreview(u);
     return () => URL.revokeObjectURL(u);
-  }, [auditFile]);
+  }, [auditFrontFile]);
 
   useEffect(() => {
-    if (!extractFile) {
-      setExtractPreview(null);
+    if (!auditBackFile) {
+      setAuditBackPreview(null);
       return;
     }
-    const u = URL.createObjectURL(extractFile);
-    setExtractPreview(u);
+    const u = URL.createObjectURL(auditBackFile);
+    setAuditBackPreview(u);
     return () => URL.revokeObjectURL(u);
-  }, [extractFile]);
+  }, [auditBackFile]);
+
+  useEffect(() => {
+    if (!extractFrontFile) {
+      setExtractFrontPreview(null);
+      return;
+    }
+    const u = URL.createObjectURL(extractFrontFile);
+    setExtractFrontPreview(u);
+    return () => URL.revokeObjectURL(u);
+  }, [extractFrontFile]);
+
+  useEffect(() => {
+    if (!extractBackFile) {
+      setExtractBackPreview(null);
+      return;
+    }
+    const u = URL.createObjectURL(extractBackFile);
+    setExtractBackPreview(u);
+    return () => URL.revokeObjectURL(u);
+  }, [extractBackFile]);
 
   function validateUploadFile(file: File): boolean {
     if (!file.type.startsWith("image/")) {
@@ -508,41 +582,59 @@ export function SodourYarTab({
     three_digits: "345",
     iran_code: "66",
   });
-  const [gType, setGType] = useState("سواری");
-  const [gUsage, setGUsage] = useState("شخصی");
-  const [gBrand, setGBand] = useState("پژو ۲۰۷");
-  const [gColor, setGColor] = useState("سفید");
+  const [gType, setGType] = useState("سواری-هاچ بک");
+  const [gSystem, setGSystem] = useState("پژو");
+  const [gTip, setGTip] = useState("206TU3");
+  const [gColor, setGColor] = useState("سفید روغنی");
   const [gYear, setGYear] = useState(1401);
-  const [gVin, setGVin] = useState("NAZ84123456789012");
-  const [gEngine, setGEngine] = useState("12401987654");
-  const [gChassis, setGChassis] = useState("NAZ84123456789012");
-  const [gOcclude, setGOcclude] = useState(false);
-  const [gBlur, setGBlur] = useState(false);
+  const [gCapacity, setGCapacity] = useState("جمعا ۵ نفر");
+  const [gFuel, setGFuel] = useState("بنزین");
+  const [gCabin, setGCabin] = useState("-");
+  const [gSerial, setGSerial] = useState("61069180246");
+  const [gVin, setGVin] = useState("NAAP03EE4HJ505980");
+  const [gEngine, setGEngine] = useState("165A0135456");
+  const [gChassis, setGChassis] = useState("NAAP03EE4HJ505980");
+  const [gBlurFront, setGBlurFront] = useState(false);
+  const [gBlurBack, setGBlurBack] = useState(false);
   const [genLoading, setGenLoading] = useState(false);
   const [genError, setGenError] = useState("");
-  const [genBlob, setGenBlob] = useState<Blob | null>(null);
-  const [genPreview, setGenPreview] = useState<string | null>(null);
+  const [genFrontBlob, setGenFrontBlob] = useState<Blob | null>(null);
+  const [genBackBlob, setGenBackBlob] = useState<Blob | null>(null);
+  const [genFrontPreview, setGenFrontPreview] = useState<string | null>(null);
+  const [genBackPreview, setGenBackPreview] = useState<string | null>(null);
   const [genSourceLbl, setGenSourceLbl] = useState("");
 
   useEffect(() => {
-    if (!genBlob) {
-      setGenPreview(null);
+    if (!genFrontBlob) {
+      setGenFrontPreview(null);
       return;
     }
-    const u = URL.createObjectURL(genBlob);
-    setGenPreview(u);
+    const u = URL.createObjectURL(genFrontBlob);
+    setGenFrontPreview(u);
     return () => URL.revokeObjectURL(u);
-  }, [genBlob]);
+  }, [genFrontBlob]);
 
-  // --- Load golden set card into Audit or Extract ---
+  useEffect(() => {
+    if (!genBackBlob) {
+      setGenBackPreview(null);
+      return;
+    }
+    const u = URL.createObjectURL(genBackBlob);
+    setGenBackPreview(u);
+    return () => URL.revokeObjectURL(u);
+  }, [genBackBlob]);
+
+  // --- Load golden set card pair into Audit or Extract ---
   async function loadGoldenCard(gc: SodorYarGoldenCase, target: "audit" | "extract") {
     try {
-      const resp = await fetch(gc.image_url);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const blob = await resp.blob();
-      const file = new File([blob], gc.filename || `${gc.case_id}.jpg`, { type: "image/jpeg" });
+      const [fResp, bResp] = await Promise.all([fetch(gc.front_image_url), fetch(gc.back_image_url)]);
+      if (!fResp.ok || !bResp.ok) throw new Error(`HTTP ${fResp.status}/${bResp.status}`);
+      const [fBlob, bBlob] = await Promise.all([fResp.blob(), bResp.blob()]);
+      const frontFile = new File([fBlob], gc.front_filename || `${gc.case_id}_front.jpg`, { type: "image/jpeg" });
+      const backFile = new File([bBlob], gc.back_filename || `${gc.case_id}_back.jpg`, { type: "image/jpeg" });
       if (target === "audit") {
-        setAuditFile(file);
+        setAuditFrontFile(frontFile);
+        setAuditBackFile(backFile);
         setAuditGoldenMeta(gc);
         setAuditGeneratedCard(null);
         setAuditResult(null);
@@ -554,13 +646,14 @@ export function SodourYarTab({
         setDDiscYears(gc.declared_form.declared_discount_years);
         setDDiscPct(gc.declared_form.declared_discount_percent);
         setDTransfer(Boolean(gc.declared_form.has_previous_policy_transfer));
-        onToast(`کارت نمونه «${gc.case_id}» بارگذاری شد.`);
+        onToast(`کارت دورویه نمونه «${gc.case_id}» بارگذاری شد.`);
       } else {
-        setExtractFile(file);
+        setExtractFrontFile(frontFile);
+        setExtractBackFile(backFile);
         setExtractGoldenMeta(gc);
         setExtractResult(null);
         setExtractError("");
-        onToast(`کارت نمونه «${gc.case_id}» برای استخراج بارگذاری شد.`);
+        onToast(`کارت دورویه نمونه «${gc.case_id}» برای استخراج بارگذاری شد.`);
       }
     } catch (err) {
       onToast(`خطا در بارگذاری تصویر نمونه: ${String(err)}`);
@@ -568,13 +661,14 @@ export function SodourYarTab({
   }
 
   async function handleRunExtract() {
-    if (!extractFile) return;
+    if (!extractFrontFile || !extractBackFile) return;
     setExtractError("");
     setExtractLoading(true);
     try {
       if (gpuReady && cleanApiBase) {
         const fd = new FormData();
-        fd.append("image", extractFile);
+        fd.append("front_image", extractFrontFile);
+        fd.append("back_image", extractBackFile);
         const headers: Record<string, string> = {};
         if (demoKey.trim()) headers["X-Demo-Key"] = demoKey.trim();
         const res = await fetch(`${cleanApiBase}/api/v1/sodour-yar/extract`, {
@@ -590,29 +684,33 @@ export function SodourYarTab({
         setExtractResult(data as SodorYarExtractResponse);
         onToast(`استخراج زنده با ${(data as SodorYarExtractResponse).model_used || visionModel} انجام شد.`);
       } else if (extractGoldenMeta) {
-        // Transparent offline preview using golden ground-truth (never pretends to be VLM)
         const gt = extractGoldenMeta.ground_truth_card;
         const isBlur = extractGoldenMeta.case_id === "CASE_07_BLURRY_CARD";
-        const isOccluded = extractGoldenMeta.case_id === "CASE_03_HIDDEN_PUBLIC";
         setExtractResult({
           extracted_card: {
             is_readable: !isBlur,
+            front_readable: !isBlur,
+            back_readable: !isBlur,
             plate: isBlur ? { two_digits: null, letter: null, three_digits: null, iran_code: null } : gt.plate,
-            vehicle_type: isBlur ? null : gt.vehicle_type,
-            brand_model: isBlur ? null : gt.brand_model,
-            usage: isBlur || isOccluded ? null : gt.usage,
-            model_year: isBlur ? null : gt.model_year,
-            color: isBlur ? null : gt.color,
             vin: isBlur ? null : gt.vin,
+            vehicle_type: isBlur ? null : gt.vehicle_type,
+            system: isBlur ? null : gt.system,
+            tip: isBlur ? null : gt.tip,
+            model_year: isBlur ? null : gt.model_year,
+            capacity: isBlur ? null : gt.capacity,
+            fuel: isBlur ? null : gt.fuel,
+            color: isBlur ? null : gt.color,
             engine_number: isBlur ? null : gt.engine_number,
             chassis_number: isBlur ? null : gt.chassis_number,
+            cabin_number: isBlur ? null : gt.cabin_number,
+            serial_number: isBlur ? null : gt.serial_number,
           },
           timing: { preprocess_ms: 0, vlm_ms: 0, rules_ms: 0, total_ms: 0 },
           model_used: "offline-golden-reference",
         });
         onToast("GPU متصل نیست — داده‌های مرجع کارت نمونه نمایش داده شد. برای OCR زنده به GPU وصل شوید.");
       } else {
-        setExtractError("برای استخراج OCR تصاویر آپلودشده، ابتدا از نوار بالا به سرور GPU لپ‌تاپ (Ollama + Qwen2.5-VL) متصل شوید.");
+        setExtractError("برای استخراج OCR تصاویر آپلودشده، ابتدا از نوار بالا به سرور GPU لپ‌تاپ (Ollama VLM) متصل شوید.");
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -627,8 +725,8 @@ export function SodourYarTab({
 
   async function handleRunAudit(e: React.FormEvent) {
     e.preventDefault();
-    if (!auditFile) {
-      setAuditError("لطفاً ابتدا تصویر کارت خودرو را آپلود کنید یا یکی از کارت‌های نمونه را انتخاب نمایید.");
+    if (!auditFrontFile || !auditBackFile) {
+      setAuditError("لطفاً هر دو تصویر روی کارت و پشت کارت خودرو را آپلود کنید یا یکی از کارت‌های نمونه را انتخاب نمایید.");
       return;
     }
     setAuditError("");
@@ -636,7 +734,8 @@ export function SodourYarTab({
     try {
       if (gpuReady && cleanApiBase) {
         const fd = new FormData();
-        fd.append("image", auditFile);
+        fd.append("front_image", auditFrontFile);
+        fd.append("back_image", auditBackFile);
         fd.append("declared_plate_two_digits", toEnDigits(dPlate.two_digits ?? "").trim());
         fd.append("declared_plate_letter", dPlate.letter ?? "ب");
         fd.append("declared_plate_three_digits", toEnDigits(dPlate.three_digits ?? "").trim());
@@ -664,24 +763,28 @@ export function SodourYarTab({
         setAuditResult(data as SodorYarAuditResponse);
         onToast(`ممیزی زنده روی GPU انجام شد — نتیجه: ${(data as SodorYarAuditResponse).verdict}`);
       } else if (auditGoldenMeta || auditGeneratedCard) {
-        // Honest client-side execution of the exact same 9 deterministic rules
         const cardData: ExtractedVehicleCard = auditGeneratedCard
           ? auditGeneratedCard
           : (() => {
               const gt = auditGoldenMeta!.ground_truth_card;
               const isBlur = auditGoldenMeta!.case_id === "CASE_07_BLURRY_CARD";
-              const isOccluded = auditGoldenMeta!.case_id === "CASE_03_HIDDEN_PUBLIC";
               return {
                 is_readable: !isBlur,
+                front_readable: !isBlur,
+                back_readable: !isBlur,
                 plate: isBlur ? { two_digits: null, letter: null, three_digits: null, iran_code: null } : gt.plate,
-                vehicle_type: isBlur ? null : gt.vehicle_type,
-                brand_model: isBlur ? null : gt.brand_model,
-                usage: isBlur || isOccluded ? null : gt.usage,
-                model_year: isBlur ? null : gt.model_year,
-                color: isBlur ? null : gt.color,
                 vin: isBlur ? null : gt.vin,
+                vehicle_type: isBlur ? null : gt.vehicle_type,
+                system: isBlur ? null : gt.system,
+                tip: isBlur ? null : gt.tip,
+                model_year: isBlur ? null : gt.model_year,
+                capacity: isBlur ? null : gt.capacity,
+                fuel: isBlur ? null : gt.fuel,
+                color: isBlur ? null : gt.color,
                 engine_number: isBlur ? null : gt.engine_number,
                 chassis_number: isBlur ? null : gt.chassis_number,
+                cabin_number: isBlur ? null : gt.cabin_number,
+                serial_number: isBlur ? null : gt.serial_number,
               };
             })();
         const localRes = evaluatePreIssuanceClient(
@@ -701,7 +804,7 @@ export function SodourYarTab({
         onToast("GPU متصل نیست — ۹ قاعده قطعی مرورگر روی فیلدهای مرجع کارت اجرا شد.");
       } else {
         setAuditError(
-          "برای استخراج تصویر دلخواه شما از روی عکس، سرور GPU لپ‌تاپ (Ollama + Qwen2.5-VL) باید متصل باشد. همچنین می‌توانید از کارت‌های نمونه یا مولد کارت برای تست آنی ۹ قاعده استفاده کنید.",
+          "برای استخراج تصاویر دلخواه شما، سرور GPU لپ‌تاپ (Ollama VLM) باید متصل باشد. همچنین می‌توانید از کارت‌های نمونه یا مولد کارت برای تست آنی ۹ قاعده استفاده کنید.",
         );
       }
     } catch (err) {
@@ -720,15 +823,19 @@ export function SodourYarTab({
     if (!p) return;
     setGPlate({ two_digits: p.plate[0], letter: p.plate[1], three_digits: p.plate[2], iran_code: p.plate[3] });
     setGType(p.vehicle_type);
-    setGUsage(p.usage);
-    setGBand(p.brand_model);
+    setGSystem(p.system);
+    setGTip(p.tip);
     setGColor(p.color);
     setGYear(p.model_year);
+    setGCapacity(p.capacity);
+    setGFuel(p.fuel);
+    setGCabin(p.cabin_number);
+    setGSerial(p.serial_number);
     setGVin(p.vin);
     setGEngine(p.engine_number);
     setGChassis(p.chassis_number);
-    setGOcclude(p.occlude_usage);
-    setGBlur(p.heavy_blur);
+    setGBlurFront(p.heavy_blur_front);
+    setGBlurBack(p.heavy_blur_back);
   }
 
   async function handleGenerateCard(e: React.FormEvent) {
@@ -741,50 +848,45 @@ export function SodourYarTab({
     }
     setGenLoading(true);
     try {
+      const payload = {
+        plate: norm,
+        vehicle_type: gType,
+        system: gSystem.trim(),
+        tip: gTip.trim(),
+        model_year: gYear,
+        capacity: gCapacity.trim(),
+        fuel: gFuel.trim(),
+        color: gColor.trim(),
+        vin: gVin.trim(),
+        engine_number: gEngine.trim(),
+        chassis_number: gChassis.trim(),
+        cabin_number: gCabin.trim(),
+        serial_number: gSerial.trim(),
+        heavy_blur_front: gBlurFront,
+        heavy_blur_back: gBlurBack,
+      };
       if (backendReachable && cleanApiBase) {
         const res = await fetch(`${cleanApiBase}/api/v1/sodour-yar/generate-card`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            plate: norm,
-            vehicle_type: gType,
-            brand_model: gBrand.trim(),
-            usage: gUsage,
-            model_year: gYear,
-            color: gColor.trim(),
-            vin: gVin.trim(),
-            engine_number: gEngine.trim(),
-            chassis_number: gChassis.trim(),
-            occlude_usage: gOcclude,
-            heavy_blur: gBlur,
-          }),
+          body: JSON.stringify(payload),
           signal: AbortSignal.timeout(30000),
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({ detail: "خطا در تولید کارت روی سرور" }));
           throw new Error(String(err.detail || "خطا در تولید کارت"));
         }
-        const blob = await res.blob();
-        setGenBlob(blob);
+        const data = (await res.json()) as { front_image_base64: string; back_image_base64: string };
+        setGenFrontBlob(base64ToJpegBlob(data.front_image_base64));
+        setGenBackBlob(base64ToJpegBlob(data.back_image_base64));
         setGenSourceLbl("رندر سرور Python/Pillow (فونت Vazirmatn)");
       } else {
-        const blob = await renderSyntheticCardCanvasBlob({
-          plate: norm,
-          vehicle_type: gType,
-          brand_model: gBrand.trim(),
-          usage: gUsage,
-          model_year: gYear,
-          color: gColor.trim(),
-          vin: gVin.trim(),
-          engine_number: gEngine.trim(),
-          chassis_number: gChassis.trim(),
-          occlude_usage: gOcclude,
-          heavy_blur: gBlur,
-        });
-        setGenBlob(blob);
+        const { front, back } = await renderSyntheticCardPairCanvasBlobs(payload);
+        setGenFrontBlob(front);
+        setGenBackBlob(back);
         setGenSourceLbl("رندر زنده مرورگر (HTML5 Canvas)");
       }
-      onToast("تصویر کارت آزمایشی خودرو تولید شد.");
+      onToast("تصاویر روی کارت و پشت کارت آزمایشی تولید شدند.");
     } catch (err) {
       setGenError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -793,43 +895,54 @@ export function SodourYarTab({
   }
 
   function sendGeneratedTo(target: "extract" | "audit") {
-    if (!genBlob) return;
-    const fname = `card_${toEnDigits(gPlate.two_digits || "00")}_${toEnDigits(gPlate.three_digits || "000")}.jpg`;
-    const file = new File([genBlob], fname, { type: "image/jpeg" });
+    if (!genFrontBlob || !genBackBlob) return;
+    const base = `card_${toEnDigits(gPlate.two_digits || "00")}_${toEnDigits(gPlate.three_digits || "000")}`;
+    const frontFile = new File([genFrontBlob], `${base}_front.jpg`, { type: "image/jpeg" });
+    const backFile = new File([genBackBlob], `${base}_back.jpg`, { type: "image/jpeg" });
     if (target === "extract") {
-      setExtractFile(file);
+      setExtractFrontFile(frontFile);
+      setExtractBackFile(backFile);
       setExtractGoldenMeta(null);
       setExtractResult(null);
       setExtractError("");
       setSubTab("extract");
     } else {
-      setAuditFile(file);
+      const normPlate = normalizePlateClient(gPlate);
+      setAuditFrontFile(frontFile);
+      setAuditBackFile(backFile);
       setAuditGoldenMeta(null);
       setAuditGeneratedCard({
-        is_readable: !gBlur,
-        plate: gBlur ? { two_digits: null, letter: null, three_digits: null, iran_code: null } : normalizePlateClient(gPlate),
-        vehicle_type: gBlur ? null : gType,
-        brand_model: gBlur ? null : gBrand.trim(),
-        usage: gBlur || gOcclude ? null : gUsage,
-        model_year: gBlur ? null : gYear,
-        color: gBlur ? null : gColor.trim(),
-        vin: gBlur ? null : gVin.trim().toUpperCase(),
-        engine_number: gBlur ? null : gEngine.trim(),
-        chassis_number: gBlur ? null : gChassis.trim().toUpperCase(),
+        is_readable: !gBlurFront && !gBlurBack,
+        front_readable: !gBlurFront,
+        back_readable: !gBlurBack,
+        plate: gBlurFront ? { two_digits: null, letter: null, three_digits: null, iran_code: null } : normPlate,
+        vin: gBlurFront ? null : gVin.trim().toUpperCase(),
+        vehicle_type: gBlurBack ? null : gType,
+        system: gBlurBack ? null : gSystem.trim(),
+        tip: gBlurBack ? null : gTip.trim(),
+        model_year: gBlurBack ? null : gYear,
+        capacity: gBlurBack ? null : gCapacity.trim(),
+        fuel: gBlurBack ? null : gFuel.trim(),
+        color: gBlurBack ? null : gColor.trim(),
+        engine_number: gBlurBack ? null : gEngine.trim(),
+        chassis_number: gBlurBack ? null : gChassis.trim().toUpperCase(),
+        cabin_number: gBlurBack ? null : gCabin.trim(),
+        serial_number: gBlurBack ? null : gSerial.trim(),
       });
       setAuditResult(null);
       setAuditError("");
       setDPlate({ ...gPlate });
       setDType(FA_TO_EN_TYPE[gType] || "sedan");
-      setDUsage(FA_TO_EN_USAGE[gUsage] || "personal");
+      setDUsage(inferUsageFromPlateLetter(normPlate.letter));
       setDYear(gYear);
       setSubTab("audit");
     }
   }
 
   function sendExtractedToAudit() {
-    if (!extractFile || !extractResult) return;
-    setAuditFile(extractFile);
+    if (!extractFrontFile || !extractBackFile || !extractResult) return;
+    setAuditFrontFile(extractFrontFile);
+    setAuditBackFile(extractBackFile);
     setAuditGoldenMeta(extractGoldenMeta);
     setAuditGeneratedCard(extractResult.extracted_card);
     const c = extractResult.extracted_card;
@@ -840,9 +953,9 @@ export function SodourYarTab({
         three_digits: c.plate.three_digits ?? "345",
         iran_code: c.plate.iran_code ?? "66",
       });
+      setDUsage(inferUsageFromPlateLetter(c.plate.letter));
     }
     if (c.vehicle_type) setDType(FA_TO_EN_TYPE[c.vehicle_type] || c.vehicle_type);
-    if (c.usage) setDUsage(FA_TO_EN_USAGE[c.usage] || c.usage);
     if (c.model_year) setDYear(c.model_year);
     setAuditResult(null);
     setSubTab("audit");
@@ -902,8 +1015,8 @@ export function SodourYarTab({
               صدور-یار (Sodor-Yar) — آپلود کارت خودرو، OCR محلی و ممیزی ۹ قاعده پیش‌صدور
             </h2>
             <p className="mt-1 text-xs text-slate-500">
-              جداسازی کامل <strong>ادراک</strong> (<bdi className="font-mono">Qwen2.5-VL 7B</bdi> محلی با JSON Schema) از{" "}
-              <strong>تصمیم‌گیری</strong> (موتور قطعی ۹ قاعده‌ای با پلاک ۴بخشی ایران). تمام نمونه‌ها ۱۰۰٪ مصنوعی هستند.
+              جداسازی کامل <strong>ادراک</strong> (VLM محلی روی Ollama، پیش‌فرض <bdi className="font-mono">{visionModel || "gemma4:12b-it-qat"}</bdi> با JSON Schema) از{" "}
+              <strong>تصمیم‌گیری</strong> (موتور قطعی ۹ قاعده‌ای با پلاک ۴بخشی ایران و تطابق VIN/شاسی). تمام نمونه‌ها ۱۰۰٪ مصنوعی هستند.
             </p>
           </div>
           {gpuReady ? (
@@ -983,27 +1096,68 @@ export function SodourYarTab({
 
           <div className="grid gap-5 lg:grid-cols-12">
             <form onSubmit={handleRunAudit} className="card-surface space-y-4 p-5 lg:col-span-6">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">۱. تصویر کارت خودرو</h3>
-              <ImageDropzone
-                compact
-                previewUrl={auditPreview}
-                filename={auditFile?.name ?? ""}
-                fileSizeKb={(auditFile?.size ?? 0) / 1024}
-                onFile={(f) => {
-                  if (!validateUploadFile(f)) return;
-                  setAuditFile(f);
-                  setAuditGoldenMeta(null);
-                  setAuditGeneratedCard(null);
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">۱. تصاویر روی کارت و پشت کارت خودرو</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">روی کارت (پلاک و VIN)</div>
+                  <ImageDropzone
+                    compact
+                    previewUrl={auditFrontPreview}
+                    filename={auditFrontFile?.name ?? ""}
+                    fileSizeKb={(auditFrontFile?.size ?? 0) / 1024}
+                    onFile={(f) => {
+                      if (!validateUploadFile(f)) return;
+                      setAuditFrontFile(f);
+                      setAuditGoldenMeta(null);
+                      setAuditGeneratedCard(null);
+                      setAuditResult(null);
+                      setAuditError("");
+                    }}
+                    onClear={() => {
+                      setAuditFrontFile(null);
+                      setAuditGoldenMeta(null);
+                      setAuditGeneratedCard(null);
+                      setAuditResult(null);
+                    }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">پشت کارت (مشخصات فنی)</div>
+                  <ImageDropzone
+                    compact
+                    previewUrl={auditBackPreview}
+                    filename={auditBackFile?.name ?? ""}
+                    fileSizeKb={(auditBackFile?.size ?? 0) / 1024}
+                    onFile={(f) => {
+                      if (!validateUploadFile(f)) return;
+                      setAuditBackFile(f);
+                      setAuditGoldenMeta(null);
+                      setAuditGeneratedCard(null);
+                      setAuditResult(null);
+                      setAuditError("");
+                    }}
+                    onClear={() => {
+                      setAuditBackFile(null);
+                      setAuditGoldenMeta(null);
+                      setAuditGeneratedCard(null);
+                      setAuditResult(null);
+                    }}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={!auditFrontFile && !auditBackFile}
+                onClick={() => {
+                  const tf = auditFrontFile;
+                  setAuditFrontFile(auditBackFile);
+                  setAuditBackFile(tf);
                   setAuditResult(null);
-                  setAuditError("");
                 }}
-                onClear={() => {
-                  setAuditFile(null);
-                  setAuditGoldenMeta(null);
-                  setAuditGeneratedCard(null);
-                  setAuditResult(null);
-                }}
-              />
+                className="btn-secondary w-full py-1.5 text-xs"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" /> جابه‌جایی روی کارت و پشت کارت
+              </button>
 
               <hr className="border-slate-200 dark:border-slate-800" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">۲. فرم اظهارشده توسط متقاضی</h3>
@@ -1097,7 +1251,7 @@ export function SodourYarTab({
 
               <button
                 type="submit"
-                disabled={auditLoading || !auditFile}
+                disabled={auditLoading || !auditFrontFile || !auditBackFile}
                 className="btn-primary w-full"
               >
                 {auditLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
@@ -1247,7 +1401,7 @@ export function SodourYarTab({
                 })()
               ) : (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-12 text-center text-xs leading-6 text-slate-500 dark:border-slate-700 dark:bg-slate-950">
-                  تصویر کارت خودرو را آپلود کنید (یا یکی از ۷ کارت نمونه بالا را بزنید)، فرم اظهارشده را بررسی نمایید و دکمه <strong>اجرای ممیزی</strong> را بزنید.
+                  تصاویر روی کارت و پشت کارت خودرو را آپلود کنید (یا یکی از {toFaDigits(goldenCases.length || 8)} کارت نمونه بالا را بزنید)، فرم اظهارشده را بررسی نمایید و دکمه <strong>اجرای ممیزی</strong> را بزنید.
                 </div>
               )}
             </div>
@@ -1276,27 +1430,67 @@ export function SodourYarTab({
 
           <div className="grid gap-5 lg:grid-cols-2">
             <div className="card-surface space-y-4 p-5">
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">آپلود تصویر کارت برای استخراج ساختاری</h3>
-              <ImageDropzone
-                previewUrl={extractPreview}
-                filename={extractFile?.name ?? ""}
-                fileSizeKb={(extractFile?.size ?? 0) / 1024}
-                onFile={(f) => {
-                  if (!validateUploadFile(f)) return;
-                  setExtractFile(f);
-                  setExtractGoldenMeta(null);
-                  setExtractResult(null);
-                  setExtractError("");
-                }}
-                onClear={() => {
-                  setExtractFile(null);
-                  setExtractGoldenMeta(null);
-                  setExtractResult(null);
-                }}
-              />
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">آپلود تصاویر روی کارت و پشت کارت برای استخراج</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">روی کارت (پلاک و VIN)</div>
+                  <ImageDropzone
+                    compact
+                    previewUrl={extractFrontPreview}
+                    filename={extractFrontFile?.name ?? ""}
+                    fileSizeKb={(extractFrontFile?.size ?? 0) / 1024}
+                    onFile={(f) => {
+                      if (!validateUploadFile(f)) return;
+                      setExtractFrontFile(f);
+                      setExtractGoldenMeta(null);
+                      setExtractResult(null);
+                      setExtractError("");
+                    }}
+                    onClear={() => {
+                      setExtractFrontFile(null);
+                      setExtractGoldenMeta(null);
+                      setExtractResult(null);
+                    }}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">پشت کارت (مشخصات فنی)</div>
+                  <ImageDropzone
+                    compact
+                    previewUrl={extractBackPreview}
+                    filename={extractBackFile?.name ?? ""}
+                    fileSizeKb={(extractBackFile?.size ?? 0) / 1024}
+                    onFile={(f) => {
+                      if (!validateUploadFile(f)) return;
+                      setExtractBackFile(f);
+                      setExtractGoldenMeta(null);
+                      setExtractResult(null);
+                      setExtractError("");
+                    }}
+                    onClear={() => {
+                      setExtractBackFile(null);
+                      setExtractGoldenMeta(null);
+                      setExtractResult(null);
+                    }}
+                  />
+                </div>
+              </div>
               <button
                 type="button"
-                disabled={extractLoading || !extractFile}
+                disabled={!extractFrontFile && !extractBackFile}
+                onClick={() => {
+                  const tf = extractFrontFile;
+                  setExtractFrontFile(extractBackFile);
+                  setExtractBackFile(tf);
+                  setExtractResult(null);
+                }}
+                className="btn-secondary w-full py-1.5 text-xs"
+              >
+                <ArrowLeftRight className="h-3.5 w-3.5" /> جابه‌جایی روی کارت و پشت کارت
+              </button>
+              <button
+                type="button"
+                disabled={extractLoading || !extractFrontFile || !extractBackFile}
                 onClick={() => void handleRunExtract()}
                 className="btn-primary w-full"
               >
@@ -1374,12 +1568,13 @@ export function SodourYarTab({
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  نوع خودرو
+                  نوع خودرو (نوع)
                   <select
                     value={gType}
                     onChange={(e) => setGType(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                   >
+                    <option value="سواری-هاچ بک">سواری-هاچ بک</option>
                     <option value="سواری">سواری</option>
                     <option value="وانت">وانت</option>
                     <option value="کامیون">کامیون</option>
@@ -1388,26 +1583,19 @@ export function SodourYarTab({
                   </select>
                 </label>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  کاربری
-                  <select
-                    value={gUsage}
-                    onChange={(e) => setGUsage(e.target.value)}
+                  سیستم (سازنده)
+                  <input
+                    value={gSystem}
+                    onChange={(e) => setGSystem(e.target.value)}
                     className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-                  >
-                    <option value="شخصی">شخصی</option>
-                    <option value="تاکسی">تاکسی</option>
-                    <option value="عمومی">عمومی</option>
-                    <option value="باری">باری</option>
-                    <option value="کشاورزی">کشاورزی</option>
-                    <option value="دولتی">دولتی</option>
-                  </select>
+                  />
                 </label>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  تیپ و مدل
+                  تیپ
                   <input
-                    value={gBrand}
-                    onChange={(e) => setGBand(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                    value={gTip}
+                    onChange={(e) => setGTip(e.target.value)}
+                    className="ltr-box mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
                   />
                 </label>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
@@ -1430,10 +1618,42 @@ export function SodourYarTab({
                   />
                 </label>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  VIN (۱۷ نویسه)
+                  ظرفیت
+                  <input
+                    value={gCapacity}
+                    onChange={(e) => setGCapacity(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  سوخت
+                  <input
+                    value={gFuel}
+                    onChange={(e) => setGFuel(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  اتاق
+                  <input
+                    value={gCabin}
+                    onChange={(e) => setGCabin(e.target.value)}
+                    className="ltr-box mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  VIN — روی کارت (۱۷ نویسه)
                   <input
                     value={gVin}
                     onChange={(e) => setGVin(e.target.value)}
+                    className="ltr-box mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+                  />
+                </label>
+                <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  شماره شاسی — پشت کارت (۱۷ نویسه)
+                  <input
+                    value={gChassis}
+                    onChange={(e) => setGChassis(e.target.value)}
                     className="ltr-box mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
                   />
                 </label>
@@ -1446,10 +1666,10 @@ export function SodourYarTab({
                   />
                 </label>
                 <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  شماره شاسی
+                  شماره مسلسل (پشت کارت)
                   <input
-                    value={gChassis}
-                    onChange={(e) => setGChassis(e.target.value)}
+                    value={gSerial}
+                    onChange={(e) => setGSerial(e.target.value)}
                     className="ltr-box mt-1 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
                   />
                 </label>
@@ -1457,18 +1677,18 @@ export function SodourYarTab({
 
               <div className="space-y-2 pt-1 text-xs text-slate-700 dark:text-slate-300">
                 <label className="flex cursor-pointer items-center gap-2">
-                  <input type="checkbox" checked={gOcclude} onChange={(e) => setGOcclude(e.target.checked)} className="h-4 w-4 accent-brand-700" />
-                  مخدوش‌سازی فیلد «کاربری» (آزمون قاعده تشخیص از روی حرف پلاک)
+                  <input type="checkbox" checked={gBlurFront} onChange={(e) => setGBlurFront(e.target.checked)} className="h-4 w-4 accent-brand-700" />
+                  تاری و نورشدید روی <strong>روی کارت</strong> (پلاک / VIN)
                 </label>
                 <label className="flex cursor-pointer items-center gap-2">
-                  <input type="checkbox" checked={gBlur} onChange={(e) => setGBlur(e.target.checked)} className="h-4 w-4 accent-brand-700" />
-                  تاری و نورشدید (آزمون گیت خوانایی تصویر)
+                  <input type="checkbox" checked={gBlurBack} onChange={(e) => setGBlurBack(e.target.checked)} className="h-4 w-4 accent-brand-700" />
+                  تاری و نورشدید روی <strong>پشت کارت</strong> (مشخصات فنی)
                 </label>
               </div>
 
               <button type="submit" disabled={genLoading} className="btn-primary w-full">
                 {genLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-                تولید تصویر کارت خودرو
+                تولید جفت تصویر روی و پشت کارت
               </button>
               {genError && (
                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
@@ -1479,35 +1699,55 @@ export function SodourYarTab({
 
             <div className="card-surface space-y-4 p-5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">پیش‌نمایش کارت تولیدشده</h3>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">پیش‌نمایش کارت دورویه تولیدشده</h3>
                 {genSourceLbl && <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">{genSourceLbl}</span>}
               </div>
-              {genPreview ? (
+              {genFrontPreview && genBackPreview ? (
                 <div className="space-y-3">
-                  <img
-                    src={genPreview}
-                    alt="کارت مصنوعی تولیدشده"
-                    className="w-full rounded-xl border border-slate-200 shadow-sm dark:border-slate-700"
-                  />
-                  <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">روی کارت</div>
+                      <img
+                        src={genFrontPreview}
+                        alt="روی کارت مصنوعی تولیدشده"
+                        className="w-full rounded-xl border border-slate-200 shadow-sm dark:border-slate-700"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">پشت کارت</div>
+                      <img
+                        src={genBackPreview}
+                        alt="پشت کارت مصنوعی تولیدشده"
+                        className="w-full rounded-xl border border-slate-200 shadow-sm dark:border-slate-700"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
                     <a
-                      href={genPreview}
-                      download={`card_${toEnDigits(gPlate.two_digits || "00")}_${toEnDigits(gPlate.three_digits || "000")}.jpg`}
+                      href={genFrontPreview}
+                      download={`card_${toEnDigits(gPlate.two_digits || "00")}_${toEnDigits(gPlate.three_digits || "000")}_front.jpg`}
                       className="btn-secondary text-xs"
                     >
-                      <Download className="h-3.5 w-3.5" /> دانلود JPG
+                      <Download className="h-3.5 w-3.5" /> دانلود روی کارت
+                    </a>
+                    <a
+                      href={genBackPreview}
+                      download={`card_${toEnDigits(gPlate.two_digits || "00")}_${toEnDigits(gPlate.three_digits || "000")}_back.jpg`}
+                      className="btn-secondary text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" /> دانلود پشت کارت
                     </a>
                     <button type="button" onClick={() => sendGeneratedTo("extract")} className="btn-secondary text-xs">
-                      ارسال به استخراج
+                      ارسال جفت به استخراج
                     </button>
                     <button type="button" onClick={() => sendGeneratedTo("audit")} className="btn-primary text-xs">
-                      ارسال به ممیزی
+                      ارسال جفت به ممیزی
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-5 py-16 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950">
-                  مشخصات را پر کرده و دکمه <strong>تولید تصویر کارت خودرو</strong> را بزنید تا تصویر JPEG آزمایشی ساخته شود.
+                  مشخصات را پر کرده و دکمه <strong>تولید جفت تصویر روی و پشت کارت</strong> را بزنید تا هر دو طرف کارت JPEG آزمایشی ساخته شود.
                 </div>
               )}
             </div>

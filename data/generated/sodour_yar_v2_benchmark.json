@@ -1,11 +1,11 @@
 {
-  "model": "qwen2.5vl:7b",
+  "model": "gemma4:12b-it-qat",
   "hardware": "NVIDIA GeForce RTX 5060 Laptop GPU (8 GB VRAM)",
-  "passed": 7,
-  "total": 7,
+  "passed": 8,
+  "total": 8,
   "accuracy_pct": 100.0,
-  "avg_vlm_ms": 3144.7,
-  "median_vlm_ms": 3376.1,
+  "avg_vlm_ms": 10649.3,
+  "median_vlm_ms": 11058.5,
   "cases": [
     {
       "case_id": "CASE_01_CLEAN",
@@ -13,8 +13,8 @@
       "actual_verdict": "PASS",
       "expected_error_codes": [],
       "actual_error_codes": [],
-      "vlm_ms": 2426.06,
-      "total_ms": 2519.4,
+      "vlm_ms": 10150.41,
+      "total_ms": 10210.93,
       "status": "PASS"
     },
     {
@@ -22,15 +22,13 @@
       "expected_verdict": "REJECT",
       "actual_verdict": "REJECT",
       "expected_error_codes": [
-        "ERR_PLATE_USAGE_CONFLICT",
-        "ERR_USAGE_MISMATCH"
+        "ERR_PLATE_USAGE_CONFLICT"
       ],
       "actual_error_codes": [
-        "ERR_PLATE_USAGE_CONFLICT",
-        "ERR_USAGE_MISMATCH"
+        "ERR_PLATE_USAGE_CONFLICT"
       ],
-      "vlm_ms": 3494.15,
-      "total_ms": 3551.65,
+      "vlm_ms": 10972.04,
+      "total_ms": 11033.42,
       "status": "PASS"
     },
     {
@@ -43,8 +41,8 @@
       "actual_error_codes": [
         "ERR_PLATE_USAGE_CONFLICT"
       ],
-      "vlm_ms": 3376.13,
-      "total_ms": 3399.78,
+      "vlm_ms": 11144.89,
+      "total_ms": 11205.38,
       "status": "PASS"
     },
     {
@@ -57,8 +55,8 @@
       "actual_error_codes": [
         "ERR_DISCOUNT_EXCEEDS_AGE"
       ],
-      "vlm_ms": 3540.91,
-      "total_ms": 3566.19,
+      "vlm_ms": 11332.75,
+      "total_ms": 11399.0,
       "status": "PASS"
     },
     {
@@ -71,8 +69,8 @@
       "actual_error_codes": [
         "ERR_DISCOUNT_TRANSFER_VERIFY"
       ],
-      "vlm_ms": 3418.19,
-      "total_ms": 3446.21,
+      "vlm_ms": 10921.8,
+      "total_ms": 10980.95,
       "status": "PASS"
     },
     {
@@ -87,8 +85,8 @@
         "ERR_PLATE_MISMATCH",
         "ERR_VEHICLE_CLASS_CONFLICT"
       ],
-      "vlm_ms": 3328.99,
-      "total_ms": 3352.5,
+      "vlm_ms": 11197.6,
+      "total_ms": 11259.43,
       "status": "PASS"
     },
     {
@@ -101,8 +99,22 @@
       "actual_error_codes": [
         "UNREADABLE_IMAGE"
       ],
-      "vlm_ms": 2428.31,
-      "total_ms": 2450.42,
+      "vlm_ms": 8277.98,
+      "total_ms": 8337.87,
+      "status": "PASS"
+    },
+    {
+      "case_id": "CASE_08_VIN_CHASSIS_MISMATCH",
+      "expected_verdict": "REJECT",
+      "actual_verdict": "REJECT",
+      "expected_error_codes": [
+        "ERR_VIN_CHASSIS_MISMATCH"
+      ],
+      "actual_error_codes": [
+        "ERR_VIN_CHASSIS_MISMATCH"
+      ],
+      "vlm_ms": 11197.01,
+      "total_ms": 11262.78,
       "status": "PASS"
     }
   ]

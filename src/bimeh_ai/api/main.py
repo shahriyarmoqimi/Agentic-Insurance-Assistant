@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hmac
 import json
 import threading
@@ -32,13 +33,14 @@ from bimeh_ai.core.ollama_utils import (
 from bimeh_ai.graph.workflow import run_agent_query
 from bimeh_ai.memory.qa_memory import QAMemoryStore
 from bimeh_ai.retrieval.hybrid_index import HybridIndex
-from bimeh_ai.sodour_yar.card_renderer import render_vehicle_card_bytes
+from bimeh_ai.sodour_yar.card_renderer import render_vehicle_card_pair_bytes
 from bimeh_ai.sodour_yar.golden_set import load_golden_cases
 from bimeh_ai.sodour_yar.normalizer import normalize_plate_value
 from bimeh_ai.sodour_yar.pipeline import evaluate_existing_card, extract_only, run_audit
 from bimeh_ai.sodour_yar.schemas import (
     AuditResponse,
     CardGenerateRequest,
+    CardGenerateResponse,
     DeclaredPolicyForm,
     EvaluateFieldsRequest,
     ExtractResponse,
@@ -370,7 +372,7 @@ app = FastAPI(
     version="1.1.0",
     description=(
         "100% sovereign, local-first multi-agent insurance API uniting LangGraph article Q&A, "
-        "zero-hardcode GEO auditing, and Sodor-Yar Qwen2.5-VL pre-issuance vehicle card auditing."
+        "zero-hardcode GEO auditing, and Sodor-Yar local Ollama VLM pre-issuance two-sided vehicle card auditing."
     ),
     lifespan=lifespan,
 )
@@ -455,7 +457,7 @@ def health(request: Request):
     ) or settings.ollama_model
     active_vision = pick_best_vision_model(
         installed_models,
-        [settings.ollama_vision_model, "qwen2.5vl:7b", "qwen3.5:4b", settings.ollama_benchmark_model],
+        [settings.ollama_vision_model, "gemma4:12b-it-qat", "qwen2.5vl:7b", "qwen3.5:4b", settings.ollama_benchmark_model],
     )
     chat_models = [m for m in available_models if not (m["id"] == "qwen2.5vl:7b" and len(available_models) > 1)]
 
@@ -649,9 +651,9 @@ def sodour_yar_golden_cases() -> list[dict[str, Any]]:
     return load_golden_cases()
 
 
-@app.post("/api/v1/sodour-yar/generate-card", tags=["sodor-yar"])
-@app.post("/v1/generate-card", tags=["sodor-yar"])
-async def generate_vehicle_card(payload: CardGenerateRequest) -> Response:
+@app.post("/api/v1/sodour-yar/generate-card", response_model=CardGenerateResponse, tags=["sodor-yar"])
+@app.post("/v1/generate-card", response_model=CardGenerateResponse, tags=["sodor-yar"])
+async def generate_vehicle_card(payload: CardGenerateRequest) -> CardGenerateResponse:
     normalized_plate = normalize_plate_value(payload.plate)
     if not normalized_plate.is_complete():
         raise HTTPException(
@@ -662,35 +664,48 @@ async def generate_vehicle_card(payload: CardGenerateRequest) -> Response:
     card_dict = {
         "plate": normalized_plate.model_dump(),
         "vehicle_type": payload.vehicle_type,
-        "brand_model": payload.brand_model,
-        "usage": payload.usage,
+        "system": payload.system,
+        "tip": payload.tip,
         "model_year": payload.model_year,
+        "capacity": payload.capacity,
+        "fuel": payload.fuel,
         "color": payload.color,
         "vin": payload.vin.strip().upper(),
         "engine_number": payload.engine_number.strip(),
         "chassis_number": payload.chassis_number.strip().upper(),
+        "cabin_number": payload.cabin_number.strip(),
+        "serial_number": payload.serial_number.strip(),
+        "owner_name": payload.owner_name,
+        "national_id": payload.national_id,
+        "father_name": payload.father_name,
     }
     effects = {
-        "occlude_usage": payload.occlude_usage,
-        "heavy_blur": payload.heavy_blur,
+        "heavy_blur_front": payload.heavy_blur_front,
+        "heavy_blur_back": payload.heavy_blur_back,
     }
-    jpeg_bytes = await asyncio.to_thread(render_vehicle_card_bytes, card_dict, effects=effects)
-    return Response(content=jpeg_bytes, media_type="image/jpeg")
+    front_bytes, back_bytes = await asyncio.to_thread(render_vehicle_card_pair_bytes, card_dict, effects=effects)
+    return CardGenerateResponse(
+        front_image_base64=base64.b64encode(front_bytes).decode("ascii"),
+        back_image_base64=base64.b64encode(back_bytes).decode("ascii"),
+        mime_type="image/jpeg",
+    )
 
 
 @app.post("/api/v1/sodour-yar/extract", response_model=ExtractResponse, tags=["sodor-yar"])
 @app.post("/v1/extract", response_model=ExtractResponse, tags=["sodor-yar"])
 async def extract_vehicle_card(
     request: Request,
-    image: Annotated[UploadFile, File(description="Iranian vehicle registration card image (JPEG/PNG/WebP).")],
+    front_image: Annotated[UploadFile, File(description="Front side of Iranian vehicle registration card (plate & VIN).")],
+    back_image: Annotated[UploadFile, File(description="Back side of Iranian vehicle registration card (technical specs).")],
 ) -> ExtractResponse:
     _require_demo_key(request)
     _enforce_rate_limit(request)
-    image_bytes = await _read_image_bytes(image)
+    front_bytes = await _read_image_bytes(front_image)
+    back_bytes = await _read_image_bytes(back_image)
     gpu_q: GPUQueueManager = _STATE["gpu_queue"]
     try:
         async with gpu_q.async_slot():
-            card, timing, model_used = await extract_only(image_bytes)
+            card, timing, model_used = await extract_only(front_bytes, back_bytes)
     except HTTPException:
         raise
     except Exception as exc:
@@ -703,7 +718,8 @@ async def extract_vehicle_card(
 @app.post("/v1/audit", response_model=AuditResponse, tags=["sodor-yar"])
 async def audit_pre_issuance(
     request: Request,
-    image: Annotated[UploadFile, File(description="Iranian vehicle registration card image (JPEG/PNG/WebP).")],
+    front_image: Annotated[UploadFile, File(description="Front side of Iranian vehicle registration card (plate & VIN).")],
+    back_image: Annotated[UploadFile, File(description="Back side of Iranian vehicle registration card (technical specs).")],
     declared_plate_two_digits: Annotated[str, Form(description="Left 2 digits of the plate (e.g. '12').")],
     declared_plate_letter: Annotated[str, Form(description="Single Persian plate letter (e.g. 'ب', 'ت', 'ع').")],
     declared_plate_three_digits: Annotated[str, Form(description="Middle 3 digits of the plate (e.g. '345').")],
@@ -720,7 +736,8 @@ async def audit_pre_issuance(
 ) -> AuditResponse:
     _require_demo_key(request)
     _enforce_rate_limit(request)
-    image_bytes = await _read_image_bytes(image)
+    front_bytes = await _read_image_bytes(front_image)
+    back_bytes = await _read_image_bytes(back_image)
     form = DeclaredPolicyForm(
         declared_plate=PlateParts(
             two_digits=declared_plate_two_digits,
@@ -739,7 +756,7 @@ async def audit_pre_issuance(
     gpu_q: GPUQueueManager = _STATE["gpu_queue"]
     try:
         async with gpu_q.async_slot():
-            return await run_audit(image_bytes, form)
+            return await run_audit(front_bytes, back_bytes, form)
     except HTTPException:
         raise
     except Exception as exc:

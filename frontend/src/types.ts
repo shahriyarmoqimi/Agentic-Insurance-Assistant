@@ -199,15 +199,21 @@ export interface PlateParts {
 
 export interface ExtractedVehicleCard {
   is_readable: boolean;
+  front_readable: boolean;
+  back_readable: boolean;
   plate: PlateParts;
-  vehicle_type: string | null;
-  brand_model: string | null;
-  usage: string | null;
-  model_year: number | null;
-  color: string | null;
   vin: string | null;
+  vehicle_type: string | null;
+  system: string | null;
+  tip: string | null;
+  model_year: number | null;
+  capacity: string | null;
+  fuel: string | null;
+  color: string | null;
   engine_number: string | null;
   chassis_number: string | null;
+  cabin_number: string | null;
+  serial_number: string | null;
 }
 
 export interface DeclaredPolicyForm {
@@ -258,18 +264,27 @@ export interface SodorYarGoldenCase {
   case_id: string;
   title_fa: string;
   description: string;
-  image_url: string;
-  filename: string;
+  front_image_url: string;
+  back_image_url: string;
+  front_filename: string;
+  back_filename: string;
   ground_truth_card: {
     plate: PlateParts;
-    vehicle_type: string;
-    brand_model: string;
-    usage: string | null;
-    model_year: number;
-    color: string;
     vin: string;
+    vehicle_type: string;
+    system: string;
+    tip: string;
+    model_year: number;
+    capacity: string;
+    fuel: string;
+    color: string;
     engine_number: string;
     chassis_number: string;
+    cabin_number: string;
+    serial_number: string;
+    owner_name?: string;
+    national_id?: string;
+    father_name?: string;
   };
   declared_form: DeclaredPolicyForm;
   expected_verdict: "PASS" | "FLAG_FOR_REVIEW" | "REJECT";

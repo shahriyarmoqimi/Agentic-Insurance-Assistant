@@ -167,16 +167,18 @@ async def tool_sodour_yar_health() -> dict[str, Any]:
 
 
 @mcp.tool(name="bimeh.sodour_yar_extract_card")
-async def tool_sodour_yar_extract(image_path: str) -> dict[str, Any]:
-    """Extract and normalize structured 4-part plate and vehicle fields from a registration card image via local VLM."""
-    image_bytes = _load_image_file(image_path)
-    card, timing, model_used = await extract_only(image_bytes)
+async def tool_sodour_yar_extract(front_image_path: str, back_image_path: str) -> dict[str, Any]:
+    """Extract and normalize structured plate & specs from front and back Iranian smart vehicle card images."""
+    front_bytes = _load_image_file(front_image_path)
+    back_bytes = _load_image_file(back_image_path)
+    card, timing, model_used = await extract_only(front_bytes, back_bytes)
     return ExtractResponse(extracted_card=card, timing=timing, model_used=model_used).model_dump()
 
 
 @mcp.tool(name="bimeh.sodour_yar_audit_pre_issuance")
 async def tool_sodour_yar_audit(
-    image_path: str,
+    front_image_path: str,
+    back_image_path: str,
     declared_plate_two_digits: str,
     declared_plate_letter: str,
     declared_plate_three_digits: str,
@@ -188,8 +190,9 @@ async def tool_sodour_yar_audit(
     declared_discount_percent: int,
     has_previous_policy_transfer: bool = False,
 ) -> dict[str, Any]:
-    """Run a full 9-rule motor insurance pre-issuance audit comparing a card image against applicant form fields."""
-    image_bytes = _load_image_file(image_path)
+    """Run a full 9-rule motor insurance pre-issuance audit comparing front/back card images against applicant form."""
+    front_bytes = _load_image_file(front_image_path)
+    back_bytes = _load_image_file(back_image_path)
     form = DeclaredPolicyForm(
         declared_plate=PlateParts(
             two_digits=declared_plate_two_digits,
@@ -204,7 +207,7 @@ async def tool_sodour_yar_audit(
         declared_discount_percent=declared_discount_percent,
         has_previous_policy_transfer=has_previous_policy_transfer,
     )
-    response = await run_audit(image_bytes, form)
+    response = await run_audit(front_bytes, back_bytes, form)
     return response.model_dump()
 
 

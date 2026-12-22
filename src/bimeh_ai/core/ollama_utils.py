@@ -28,7 +28,7 @@ def model_matches(candidate: str | None, target: str | None) -> bool:
 def is_vision_model_name(name: str | None) -> bool:
     """Heuristic check for Ollama vision-capable model tags when /api/show is unavailable."""
     n = norm_model_name(name)
-    return any(tok in n for tok in ("vl", "vision", "llava", "gemma3", "qwen3.5:4b", "pixtral", "moondream"))
+    return any(tok in n for tok in ("vl", "vision", "llava", "gemma3", "gemma4", "qwen3.5:4b", "pixtral", "moondream"))
 
 
 def pick_best_chat_model(installed: list[str], preferred: list[str]) -> str | None:
@@ -64,7 +64,7 @@ def ensure_model_ready(host: str, target_model: str, *, max_wait_polls: int = 12
     """Synchronously unload any different model from Ollama VRAM before loading target_model.
 
     Prevents VRAM collision / CPU spill / CUDA crashes on 6-8 GB laptop GPUs when alternating
-    between article Q&A (e.g. qwen3.5-9b) and Sodor-Yar vision OCR (e.g. qwen2.5vl:7b).
+    between article Q&A (e.g. qwen3.5-9b) and Sodor-Yar vision OCR (e.g. gemma4:12b-it-qat).
     """
     base = host.rstrip("/")
     tgt_norm = norm_model_name(target_model)
