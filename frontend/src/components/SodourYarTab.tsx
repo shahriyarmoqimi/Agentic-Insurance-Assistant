@@ -996,12 +996,15 @@ export function SodourYarTab({
         heavy_blur_back: gBlurBack,
       };
       if (serviceOnline && cleanBaseUrl) {
-        const res = await fetch(`${cleanBaseUrl}/api/v1/sodour-yar/generate-card`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(30000),
-        });
+        const res = await fetchWithTimeout(
+          `${cleanBaseUrl}/api/v1/sodour-yar/generate-card`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          },
+          UPLOAD_TIMEOUT_MS,
+        );
         if (!res.ok) {
           throw new Error("ساخت کارت نمونه ناموفق بود.");
         }
