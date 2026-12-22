@@ -39,9 +39,9 @@ def pick_best_chat_model(installed: list[str], preferred: list[str]) -> str | No
         for inst in installed:
             if model_matches(inst, pref):
                 return norm_model_name(inst)
-    # Fall back to first installed model that is not exclusively a VL model, else first installed
+    # Fall back to first installed non-vision chat model, else first installed model
     for inst in installed:
-        if "vl" not in norm_model_name(inst):
+        if not is_vision_model_name(inst):
             return norm_model_name(inst)
     return norm_model_name(installed[0])
 
