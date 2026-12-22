@@ -744,11 +744,11 @@ export function validateVehicleCardClient(fields: VehicleCardFields, referenceJa
 // === Sodor-Yar v2 Client-Side Mirror of the 9 Deterministic Pre-Issuance Rules ===
 
 const SY_DISCREPANCY_EN: Record<string, string> = {
-  UNREADABLE_IMAGE: "Vehicle card image is unreadable or core fields could not be extracted; route to human review.",
+  UNREADABLE_IMAGE: "Front or back vehicle card image is unreadable or core fields could not be extracted; route to human review.",
   UNREADABLE_PLATE: "License plate could not be fully extracted from the vehicle card; route to human review.",
   ERR_DECLARED_PLATE_FORMAT: "Declared license plate does not match standard Iranian plate format.",
   ERR_PLATE_MISMATCH: "License plate on the vehicle card does not match the declared plate.",
-  ERR_USAGE_MISMATCH: "Vehicle usage on the card conflicts with the declared policy usage.",
+  ERR_VIN_CHASSIS_MISMATCH: "VIN on the front of the card does not match the chassis number on the back; possible mismatched or tampered card images.",
   ERR_PLATE_USAGE_CONFLICT: "Restricted license plate category conflicts with the declared policy usage.",
   ERR_VEHICLE_CLASS_CONFLICT: "Vehicle type on the card does not match the declared vehicle type.",
   ERR_YEAR_MISMATCH: "Model year on the vehicle card does not match the declared model year.",
@@ -759,11 +759,11 @@ const SY_DISCREPANCY_EN: Record<string, string> = {
 };
 
 const SY_DISCREPANCY_FA: Record<string, string> = {
-  UNREADABLE_IMAGE: "تصویر کارت خودرو ناخوانا است یا فیلدهای اصلی قابل استخراج نبودند؛ پرونده باید توسط کارشناس بررسی شود.",
+  UNREADABLE_IMAGE: "تصویر روی کارت یا پشت کارت خودرو ناخوانا است یا فیلدهای اصلی قابل استخراج نبودند؛ پرونده باید توسط کارشناس بررسی شود.",
   UNREADABLE_PLATE: "پلاک خودرو از روی تصویر کارت به‌صورت کامل استخراج نشد؛ نیاز به بازبینی انسانی است.",
   ERR_DECLARED_PLATE_FORMAT: "پلاک اعلام‌شده در فرم با قالب استاندارد ۴بخشی پلاک ایران مطابقت ندارد.",
   ERR_PLATE_MISMATCH: "پلاک ثبت‌شده روی کارت خودرو با پلاک اعلام‌شده توسط متقاضی مغایرت دارد.",
-  ERR_USAGE_MISMATCH: "کاربری درج‌شده روی کارت خودرو با کاربری اعلام‌شده در فرم صدور تعارض دارد.",
+  ERR_VIN_CHASSIS_MISMATCH: "شناسه VIN در روی کارت با شماره شاسی در پشت کارت مطابقت ندارد؛ احتمال عدم تطابق یا دستکاری تصاویر کارت وجود دارد.",
   ERR_PLATE_USAGE_CONFLICT: "رده پلاک محدودشده (تاکسی/عمومی/کشاورزی/دولتی) با کاربری اعلام‌شده مغایر است (حتی در صورت مخدوش‌بودن فیلد کاربری).",
   ERR_VEHICLE_CLASS_CONFLICT: "نوع/کلاس خودرو روی کارت با نوع خودروی اعلام‌شده مطابقت ندارد.",
   ERR_YEAR_MISMATCH: "مدل (سال ساخت) روی کارت خودرو با سال ساخت اعلام‌شده متفاوت است.",
@@ -834,7 +834,23 @@ export function normalizeVehicleTypeClient(raw: string | null | undefined): stri
   if (t.includes("موتور") || t.includes("motor")) return "motorcycle";
   if (t.includes("مینی") || t.includes("minibus")) return "minibus";
   if (t.includes("اتوبوس") || t.includes("bus")) return "bus";
-  if (t.includes("سواری") || t.includes("sedan") || t.includes("hatchback") || t.includes("suv")) return "sedan";
+  if (
+    t.includes("سواری") ||
+    t.includes("تاکسی") ||
+    t.includes("هاچ بک") ||
+    t.includes("هاچبک") ||
+    t.includes("سدان") ||
+    t.includes("شاسی بلند") ||
+    t.includes("کراس اوور") ||
+    t.includes("استیشن") ||
+    t.includes("کوپه") ||
+    t.includes("sedan") ||
+    t.includes("taxi") ||
+    t.includes("hatchback") ||
+    t.includes("suv")
+  ) {
+    return "sedan";
+  }
   return t;
 }
 
@@ -847,9 +863,11 @@ export function evaluatePreIssuanceClient(
   const card: ExtractedVehicleCard = {
     ...cardInput,
     plate: normalizePlateClient(cardInput.plate),
-    usage: normalizeUsageClient(cardInput.usage),
     vehicle_type: normalizeVehicleTypeClient(cardInput.vehicle_type),
     vin: cardInput.vin ? toEnDigits(cardInput.vin).replace(/[^A-Za-z0-9]/g, "").toUpperCase() || null : null,
+    chassis_number: cardInput.chassis_number
+      ? toEnDigits(cardInput.chassis_number).replace(/[^A-Za-z0-9]/g, "").toUpperCase() || null
+      : null,
   };
   const issues: SodorYarDiscrepancy[] = [];
   const push = (code: string, severity: SodorYarDiscrepancy["severity"], field: string, card_value?: string | null, declared_value?: string | null) => {
@@ -864,8 +882,19 @@ export function evaluatePreIssuanceClient(
     });
   };
 
-  if (!card.is_readable || (!isPlateComplete(card.plate) && card.model_year === null)) {
-    push("UNREADABLE_IMAGE", "HIGH", "image");
+  if (
+    !card.is_readable ||
+    !card.front_readable ||
+    !card.back_readable ||
+    (!isPlateComplete(card.plate) && card.model_year === null)
+  ) {
+    const reason =
+      !card.front_readable && card.back_readable
+        ? "front_unreadable"
+        : card.front_readable && !card.back_readable
+          ? "back_unreadable"
+          : "both_unreadable";
+    push("UNREADABLE_IMAGE", "HIGH", "image", reason);
     const ms = Math.round((performance.now() - t0) * 100) / 100;
     return {
       verdict: "FLAG_FOR_REVIEW",
@@ -904,8 +933,14 @@ export function evaluatePreIssuanceClient(
     push("ERR_PLATE_MISMATCH", "CRITICAL", "plate", fmtPlate(card.plate), fmtPlate(dPlate));
   }
 
-  if (card.usage && dUsage && card.usage !== dUsage) {
-    push("ERR_USAGE_MISMATCH", "CRITICAL", "usage", card.usage, dUsage);
+  if (card.vin && card.chassis_number && card.vin !== card.chassis_number) {
+    push(
+      "ERR_VIN_CHASSIS_MISMATCH",
+      "CRITICAL",
+      "vin_chassis",
+      `front_vin=${card.vin}`,
+      `back_chassis=${card.chassis_number}`,
+    );
   }
 
   const plateCat = card.plate.letter ? PLATE_LETTER_CAT[card.plate.letter] : null;
@@ -946,8 +981,9 @@ export function evaluatePreIssuanceClient(
     push("ERR_DISCOUNT_PERCENT_TABLE", "HIGH", "declared_discount_percent", `expected=${expectedPct}%`, `${form.declared_discount_percent}%`);
   }
 
-  if (card.vin && !/^[A-HJ-NPR-Z0-9]{17}$/.test(card.vin)) {
-    push("ERR_VIN_FORMAT", "LOW", "vin", card.vin, "17_alnum_no_IOQ");
+  const vinToCheck = card.vin || card.chassis_number;
+  if (vinToCheck && !/^[A-HJ-NPR-Z0-9]{17}$/.test(vinToCheck)) {
+    push("ERR_VIN_FORMAT", "LOW", "vin", vinToCheck, "17_alnum_no_IOQ");
   }
 
   const verdict: SodorYarAuditResponse["verdict"] = issues.some((i) => i.severity === "CRITICAL")
@@ -966,23 +1002,29 @@ export function evaluatePreIssuanceClient(
     mode: "deterministic_fields",
     reference_jalali_year: currentJalaliYear,
     fanavaran_ready_payload: {
-      schemaVersion: "2.0",
+      schemaVersion: "2.1",
       source: "sodor-yar-browser",
       targetSystem: "fanavaran_pre_issuance_gate",
       canAutoProceed: verdict === "PASS",
       verdict,
       vehicle: {
         isReadable: card.is_readable,
+        frontReadable: card.front_readable,
+        backReadable: card.back_readable,
         plate: fmtPlate(card.plate) || fmtPlateRaw(card.plate),
         plateParts: card.plate,
-        vehicleType: card.vehicle_type,
-        brandModel: card.brand_model,
-        usage: card.usage,
-        modelYearJalali: card.model_year,
-        color: card.color,
         vin: card.vin,
+        vehicleType: card.vehicle_type,
+        system: card.system,
+        tip: card.tip,
+        modelYearJalali: card.model_year,
+        capacity: card.capacity,
+        fuel: card.fuel,
+        color: card.color,
         engineNumber: card.engine_number,
         chassisNumber: card.chassis_number,
+        cabinNumber: card.cabin_number,
+        serialNumber: card.serial_number,
       },
       riskFlags: issues.map((i) => i.code),
       referenceJalaliYear: currentJalaliYear,
@@ -990,178 +1032,179 @@ export function evaluatePreIssuanceClient(
   };
 }
 
-/** Offline HTML5 Canvas renderer so the Synthetic Card Generator works even when the GPU sidecar is offline. */
-export async function renderSyntheticCardCanvasBlob(card: {
+/** Offline HTML5 Canvas pair renderer so the two-sided generator works even when the GPU sidecar is offline. */
+export async function renderSyntheticCardPairCanvasBlobs(card: {
   plate: PlateParts;
   vehicle_type: string;
-  brand_model: string;
-  usage: string;
+  system: string;
+  tip: string;
   model_year: number;
+  capacity: string;
+  fuel: string;
   color: string;
   vin: string;
   engine_number: string;
   chassis_number: string;
-  occlude_usage: boolean;
-  heavy_blur: boolean;
-}): Promise<Blob> {
+  cabin_number: string;
+  serial_number: string;
+  heavy_blur_front: boolean;
+  heavy_blur_back: boolean;
+}): Promise<{ front: Blob; back: Blob }> {
   const W = 1000;
   const H = 630;
-  const canvas = document.createElement("canvas");
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext("2d")!;
-
-  const drawRounded = (x: number, y: number, w: number, h: number, r: number) => {
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, r);
+  const exportCanvas = (canvas: HTMLCanvasElement, blur: boolean): Promise<Blob> => {
+    if (blur) {
+      const out = document.createElement("canvas");
+      out.width = W;
+      out.height = H;
+      const octx = out.getContext("2d")!;
+      octx.filter = "blur(11px)";
+      octx.drawImage(canvas, 0, 0);
+      octx.filter = "none";
+      octx.fillStyle = "rgba(255,255,255,0.42)";
+      octx.fillRect(0, 0, W, H);
+      return new Promise((resolve, reject) =>
+        out.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export failed"))), "image/jpeg", 0.92),
+      );
+    }
+    return new Promise((resolve, reject) =>
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export failed"))), "image/jpeg", 0.92),
+    );
   };
 
-  ctx.fillStyle = "#f4f7fb";
-  ctx.fillRect(0, 0, W, H);
+  const makeBase = () => {
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#f0f6f1";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = "#bad1bf";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(6, 6, W - 12, H - 12, 28);
+    ctx.stroke();
+    return { c, ctx };
+  };
 
-  drawRounded(18, 18, W - 36, H - 36, 22);
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
-  ctx.strokeStyle = "#2d5f9b";
-  ctx.lineWidth = 4;
-  ctx.stroke();
+  // --- FRONT ---
+  const { c: fc, ctx: fctx } = makeBase();
+  fctx.fillStyle = "#1c2a22";
+  fctx.font = "24px Vazirmatn, sans-serif";
+  fctx.textAlign = "center";
+  fctx.direction = "rtl";
+  fctx.fillText("نیروی انتظامی جمهوری اسلامی ایران", 500, 74);
+  fctx.fillStyle = "#121c18";
+  fctx.font = "bold 36px Vazirmatn, sans-serif";
+  fctx.fillText("کارت شناسایی وسیله نقلیه", 500, 130);
+  fctx.font = "bold 22px Vazirmatn, sans-serif";
+  fctx.textAlign = "right";
+  fctx.fillText("مشخصات مالک: (حقیقی / حقوقی)   علیرضا صادقی اصفهانی", 930, 224);
+  fctx.fillText("شماره ملی / کد شناسایی:   ۰۰۱۲۳۴۵۶۷۸", 930, 276);
+  fctx.fillText("نام پدر / نماینده سازمان:   محمد", 930, 328);
 
-  drawRounded(18, 18, W - 36, 90, 22);
-  ctx.fillStyle = "#1c4e8a";
-  ctx.fill();
-  ctx.fillRect(18, 80, W - 36, 28);
+  fctx.direction = "ltr";
+  fctx.textAlign = "left";
+  fctx.font = "bold 24px monospace";
+  fctx.fillText(`VIN: ${card.vin.toUpperCase()}`, 48, 392);
 
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "bold 30px Vazirmatn, sans-serif";
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  ctx.direction = "rtl";
-  ctx.fillText("کارت مشخصات خودرو (نمونه آزمایشی)", W - 45, 58);
+  fctx.direction = "rtl";
+  fctx.textAlign = "center";
+  fctx.font = "bold 24px Vazirmatn, sans-serif";
+  fctx.fillText("شماره پلاک:", 615, 444);
 
-  ctx.direction = "ltr";
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#d2e4fa";
-  ctx.font = "18px sans-serif";
-  ctx.fillText("SYNTHETIC TEST CARD - NO REAL PII", 45, 62);
-
-  // Plate
-  const px = 48;
-  const py = 132;
-  const pw = 390;
-  const ph = 86;
+  const px = 395;
+  const py = 474;
+  const pw = 415;
+  const ph = 96;
   const letter = normPlateLetter(card.plate.letter) || "ب";
   const plateBg = ["ت", "ع", "ک"].includes(letter) ? "#f5c823" : letter === "الف" ? "#be1e2d" : "#ffffff";
   const plateFg = letter === "الف" ? "#ffffff" : "#0f0f0f";
+  fctx.beginPath();
+  fctx.roundRect(px, py, pw, ph, 8);
+  fctx.fillStyle = plateBg;
+  fctx.fill();
+  fctx.strokeStyle = "#191919";
+  fctx.lineWidth = 3;
+  fctx.stroke();
 
-  drawRounded(px, py, pw, ph, 8);
-  ctx.fillStyle = plateBg;
-  ctx.fill();
-  ctx.strokeStyle = "#191919";
-  ctx.lineWidth = 3;
-  ctx.stroke();
+  const stripW = Math.round(pw * 0.13);
+  fctx.fillStyle = "#1441a5";
+  fctx.fillRect(px + 2, py + 2, stripW, ph - 4);
+  fctx.fillStyle = "#ffffff";
+  fctx.textAlign = "center";
+  fctx.font = "bold 11px sans-serif";
+  fctx.fillText("I.R.", px + stripW / 2, py + ph - 22);
+  fctx.fillText("IRAN", px + stripW / 2, py + ph - 10);
 
-  const stripW = Math.round(pw * 0.12);
-  ctx.fillStyle = "#1441a5";
-  ctx.fillRect(px + 2, py + 2, stripW, ph - 4);
-  ctx.fillStyle = "#ffffff";
-  ctx.textAlign = "center";
-  ctx.font = "bold 13px sans-serif";
-  ctx.fillText("IR", px + stripW / 2, py + ph - 16);
-
-  const iranX = px + Math.round(pw * 0.76);
-  ctx.strokeStyle = "#191919";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(iranX, py + 2);
-  ctx.lineTo(iranX, py + ph - 2);
-  ctx.stroke();
+  const iranX = px + Math.round(pw * 0.77);
+  fctx.strokeStyle = "#191919";
+  fctx.lineWidth = 2;
+  fctx.beginPath();
+  fctx.moveTo(iranX, py + 2);
+  fctx.lineTo(iranX, py + ph - 2);
+  fctx.stroke();
 
   const mainLeft = px + stripW;
   const mainW = iranX - mainLeft;
   const cy = py + ph / 2;
-  ctx.fillStyle = plateFg;
-  ctx.font = "bold 34px Vazirmatn, sans-serif";
-  ctx.fillText(toEnDigits(card.plate.two_digits || "00"), mainLeft + mainW * 0.18, cy + 2);
-  ctx.direction = "rtl";
-  ctx.fillText(letter, mainLeft + mainW * 0.44, cy + 2);
-  ctx.direction = "ltr";
-  ctx.fillText(toEnDigits(card.plate.three_digits || "000"), mainLeft + mainW * 0.76, cy + 2);
-
+  fctx.fillStyle = plateFg;
+  fctx.textBaseline = "middle";
+  fctx.direction = "ltr";
+  fctx.font = "bold 38px Vazirmatn, sans-serif";
+  fctx.fillText(toFaDigits(toEnDigits(card.plate.two_digits || "00")), mainLeft + mainW * 0.18, cy + 2);
+  fctx.direction = "rtl";
+  fctx.fillText(letter, mainLeft + mainW * 0.44, cy + 2);
+  fctx.direction = "ltr";
+  fctx.fillText(toFaDigits(toEnDigits(card.plate.three_digits || "000")), mainLeft + mainW * 0.76, cy + 2);
   const iranCx = iranX + (px + pw - iranX) / 2;
-  ctx.font = "bold 15px Vazirmatn, sans-serif";
-  ctx.direction = "rtl";
-  ctx.fillText("ایران", iranCx, py + 19);
-  ctx.direction = "ltr";
-  ctx.font = "bold 32px Vazirmatn, sans-serif";
-  ctx.fillText(toEnDigits(card.plate.iran_code || "00"), iranCx, py + ph - 24);
+  fctx.font = "bold 15px Vazirmatn, sans-serif";
+  fctx.direction = "rtl";
+  fctx.fillText("ایران", iranCx, py + 20);
+  fctx.direction = "ltr";
+  fctx.font = "bold 36px Vazirmatn, sans-serif";
+  fctx.fillText(toFaDigits(toEnDigits(card.plate.iran_code || "00")), iranCx, py + ph - 28);
 
-  // Right spec rows
-  const rows: Array<[string, string]> = [
-    ["نوع خودرو:", card.vehicle_type || "سواری"],
-    ["سیستم / تیپ:", card.brand_model || "نامشخص"],
-    ["کاربری:", card.usage || "نامشخص"],
-    ["مدل (سال ساخت):", String(card.model_year)],
-    ["رنگ:", card.color || "نامشخص"],
+  // --- BACK ---
+  const { c: bc, ctx: bctx } = makeBase();
+  bctx.fillStyle = "#161c18";
+  bctx.textBaseline = "middle";
+  const rows: Array<[string, string, boolean]> = [
+    ["نوع:", card.vehicle_type, false],
+    ["سیستم:", card.system, false],
+    ["تیپ:", card.tip, true],
+    ["مدل:", toFaDigits(String(card.model_year)), false],
+    ["ظرفیت:", card.capacity, false],
+    ["سوخت:", card.fuel, false],
+    ["رنگ:", card.color, false],
+    ["موتور:", card.engine_number, true],
+    ["شاسی:", card.chassis_number.toUpperCase(), true],
+    ["اتاق:", card.cabin_number || "-", true],
   ];
-  let ry = 148;
-  let usageBox: [number, number, number, number] | null = null;
-  for (const [lbl, val] of rows) {
-    ctx.direction = "rtl";
-    ctx.textAlign = "right";
-    ctx.fillStyle = "#465262";
-    ctx.font = "bold 22px Vazirmatn, sans-serif";
-    ctx.fillText(lbl, W - 48, ry);
-    ctx.fillStyle = "#0f172a";
-    ctx.font = "24px Vazirmatn, sans-serif";
-    ctx.direction = /^\d+$/.test(val) ? "ltr" : "rtl";
-    ctx.fillText(val, W - 255, ry);
-    if (lbl === "کاربری:") usageBox = [W - 430, ry - 22, 195, 44];
-    ry += 62;
+  let ry = 76;
+  for (const [lbl, val, isLtr] of rows) {
+    bctx.direction = "rtl";
+    bctx.textAlign = "right";
+    bctx.font = "bold 21px Vazirmatn, sans-serif";
+    bctx.fillStyle = "#2b3b30";
+    bctx.fillText(lbl, 860, ry);
+    bctx.fillStyle = "#101613";
+    bctx.font = isLtr ? "bold 21px monospace" : "bold 23px Vazirmatn, sans-serif";
+    bctx.direction = isLtr ? "ltr" : "rtl";
+    bctx.fillText(val, 735, ry);
+    ry += 52;
   }
+  bctx.fillStyle = "#d4af68";
+  bctx.beginPath();
+  bctx.roundRect(142, 236, 128, 104, 16);
+  bctx.fill();
+  bctx.strokeStyle = "#785c2a";
+  bctx.lineWidth = 2;
+  bctx.stroke();
 
-  // Bottom strip
-  ctx.direction = "ltr";
-  ctx.textAlign = "left";
-  ctx.strokeStyle = "#d7e0eb";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(45, 468);
-  ctx.lineTo(W - 45, 468);
-  ctx.stroke();
-
-  ctx.fillStyle = "#0f172a";
-  ctx.font = "bold 22px monospace";
-  ctx.fillText(`VIN: ${card.vin.toUpperCase()}`, 48, 505);
-  ctx.fillStyle = "#374151";
-  ctx.font = "18px monospace";
-  ctx.fillText(`ENGINE NO: ${card.engine_number}`, 48, 548);
-  ctx.fillText(`CHASSIS NO: ${card.chassis_number.toUpperCase()}`, 520, 548);
-
-  if (card.occlude_usage && usageBox) {
-    drawRounded(usageBox[0], usageBox[1], usageBox[2], usageBox[3], 6);
-    ctx.fillStyle = "#cdd2da";
-    ctx.fill();
-    ctx.strokeStyle = "#afb4be";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-
-  if (card.heavy_blur) {
-    const out = document.createElement("canvas");
-    out.width = W;
-    out.height = H;
-    const octx = out.getContext("2d")!;
-    octx.filter = "blur(11px)";
-    octx.drawImage(canvas, 0, 0);
-    octx.filter = "none";
-    octx.fillStyle = "rgba(255,255,255,0.42)";
-    octx.fillRect(0, 0, W, H);
-    return new Promise((resolve, reject) =>
-      out.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export failed"))), "image/jpeg", 0.92),
-    );
-  }
-
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas export failed"))), "image/jpeg", 0.92),
-  );
+  const [front, back] = await Promise.all([
+    exportCanvas(fc, card.heavy_blur_front),
+    exportCanvas(bc, card.heavy_blur_back),
+  ]);
+  return { front, back };
 }
