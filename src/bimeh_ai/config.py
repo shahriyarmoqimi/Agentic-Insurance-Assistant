@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     reranker_model: str = Field(default="")
     qdrant_url: str = Field(default="")
     qdrant_path: Path = Field(default=REPO_ROOT / "qdrant_db")
+    # Calibrated on Golden Set v2 (recalibrate periodically on live traffic)
+    retrieval_dense_threshold_low: float = Field(default=0.885, ge=0.0, le=1.0)
+    retrieval_bm25_threshold_low: float = Field(default=32.0, ge=0.0, le=500.0)
+    retrieval_ood_dense_threshold: float = Field(default=0.875, ge=0.0, le=1.0)
+    retrieval_ood_bm25_threshold: float = Field(default=25.0, ge=0.0, le=500.0)
 
     # Dynamic clock (empty => live system date)
     reference_date_iso: str = Field(default="")

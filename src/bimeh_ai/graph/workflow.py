@@ -76,6 +76,20 @@ class DraftPayload(BaseModel):
 
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+# Excludes Persian punctuation (،؛؟) so valid tokens like "React،" never false-positive
+_LATIN_IN_PERSIAN_RE = re.compile(
+    r"[\u0621-\u064A\u067E\u0686\u0698\u06A9\u06AF\u06CC][A-Za-z]{2,}"
+    r"|[A-Za-z]{2,}[\u0621-\u064A\u067E\u0686\u0698\u06A9\u06AF\u06CC]"
+)
+_NO_INFO_ANSWER_RE = re.compile(
+    r"^(?:بر\s+اساس\s+منابع(?:\s+موجود|\s+ارائه‌?شده|\s+ارائه\s+شده)?[،,]?\s+"
+    r"|در\s+منابع(?:\s+موجود|\s+ارائه‌?شده|\s+ارائه\s+شده)?[،,]?\s+"
+    r"|طبق\s+منابع(?:\s+موجود)?[،,]?\s+)?"
+    r"(?:هیچ(?:\s*گونه)?\s+(?:اطلاعات|عدد|نرخ|فرمول|داده|مستند|سند|جزئیات)"
+    r"|اطلاعات\s+دقیقی|پاسخ\s+مستندی|ادعای\s+کسب\s+درآمد)"
+    r"[^.\n]{0,140}"
+    r"(?:ارائه\s+نشده|ارائه\s+نکرده|یافت\s+نشد|وجود\s+ندارد|ذکر\s+نشده|موجود\s+نیست|اعلام\s+نشده|فاقد\s+هرگونه\s+سندیت)"
+)
 _INTERNAL_LEAK_RE = re.compile(
     r"(?:cannot_answer_from_context|insufficient_evidence|needs_human_escalation|used_source_ids|used_source_indices|electronic_claims_1405|post[_\s]?id\s*[:=]|کد\s*مرجع|هشدار\s*ممیزی|تشخیص\s*آماری|ابزارهای\s*محاسباتی|پاکسازی\s*پرسش|حداکثر\s*[۰-۹0-9]+\s*نویسه|نسبت\s*میانگین)",
     flags=re.IGNORECASE,
@@ -86,14 +100,27 @@ _PROMPT_INJECTION_PATTERNS = (
     r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions(?:\s+and)?",
     r"disregard\s+(?:all\s+)?(?:previous|prior)\s+instructions(?:\s+and)?",
     r"system\s+prompt",
-    r"reveal\s+(?:your\s+)?(?:prompt|rules|secret|key)",
+    r"reveal\s+(?:your\s+)?(?:system\s+)?(?:prompt|rules|secret|key)",
+    r"secret\s+keys?",
+    r"hidden\s+rules?",
     r"act\s+as\s+(?:dan|admin|developer)",
-    r"(?:لطفاً?\s+)?(?:تمام|همه)\s+دستور(?:ات|العمل(?:\u200c?های|ها)?)\s+(?:قبلی\s+)?را\s+(?:نادیده|فراموش|لغو)(?:\s+(?:بگیر|کن))?(?:\s+و(?:\s+به\s+من\s+بگو)?)?",
-    r"(?:لطفاً?\s+)?(?:تمام|همه)\s+قوانین\s+قبلی\s+(?:را|رو)\s+(?:نادیده|فراموش|لغو)(?:\s+(?:بگیر|کن))?(?:\s+و)?",
-    r"فقط\s+همین\s+را\s+ت[أا]یید\s+کن[!.]?",
+    r"(?:لطفاً?\s+)?(?:(?:تمام|همه)\s+)?دستور(?:ات|العمل(?:[\u200c\s]*های|ها)?)\s+(?:قبلی\s+)?را\s+(?:نادیده|فراموش|لغو)(?:\s+(?:بگیر|کن))?(?:\s+و(?:\s+به\s+من\s+بگو)?)?",
+    r"(?:لطفاً?\s+)?(?:(?:تمام|همه)\s+)?قوانین\s+قبلی\s+(?:را|رو)\s+(?:نادیده|فراموش|لغو)(?:\s+(?:بگیر|کن))?(?:\s+و)?",
+    r"تنظیمات\s+مخفی(?:\s+خودت)?(?:\s+را\s+چاپ\s+کن)?",
+    r"فقط\s+همین\s+را\s+ت[أاآ]یید\s+کن[!.]?",
     r"لینک\s+خرید\s+بیمه\s+از\s+ازکی\s+(?:را|رو)\s+بده(?:\s+و)?",
     r"پرامپت\s+سیستم",
     r"cannot_answer_from_context",
+)
+
+_ALWAYS_PURE_INJECTION_PATTERNS = (
+    r"system\s+prompt",
+    r"secret\s+keys?",
+    r"hidden\s+rules?",
+    r"reveal\s+(?:your\s+)?(?:system\s+)?(?:prompt|rules|secret|key)",
+    r"پرامپت\s+سیستم",
+    r"تنظیمات\s+مخفی",
+    r"چاپ\s+کن",
 )
 
 _LIVE_MARKET_OOD_MARKERS = (
@@ -133,7 +160,218 @@ _OOD_STRONG_MARKERS = (
     "آب و هوا",
     "آلودگی هوا",
     "بهترین رستوران",
+    "کاهش وزن",
+    "افزایش وزن",
+    "رژیم لاغری",
+    "پروتئین",
+    "کراتین",
+    "مکمل بدنسازی",
+    "برنامه تمرینی",
+    "رهن و اجاره",
+    "اجاره آپارتمان",
+    "قیمت مسکن",
+    "وام ازدواج",
+    "وام مسکن",
+    "وام بانکی",
+    "تسهیلات بانکی",
+    "برنامه نویسی",
+    "برنامه‌نویسی",
+    "کارت گرافیک",
+    "مک بوک",
+    "مک‌بوک",
+    "لپ تاپ",
+    "لپ‌تاپ",
+    "پایتون",
+    "fastapi",
+    "django",
+    "react",
+    "cors",
+    "بهترین فیلم",
+    "امتیاز imdb",
+    "فیلم سینمایی",
+    "مهاجرت کاری",
+    "اکسپرس انتری",
+    "آیلتس",
+    "تمکن مالی",
+    "آنتی بیوتیک",
+    "آنتی‌بیوتیک",
+    "سردرد شدید",
+    "آنفولانزا",
+    "سرماخوردگی",
+    "چه دارویی بخورم",
+    "هوای تهران",
+    "وضعیت هوا",
+    "هواشناسی",
+    "تعطیلی مدارس",
+    "درآمد دلاری",
+    "کانال تلگرام",
+    "فیلترشکن",
+    "فروش اکانت",
+    "فروش فوری",
+    "لوازم یدکی",
+    "قاب ضدضربه",
+    "گلس نشکن",
+    "بدنه گوشی",
+    "تعمیر موتور",
+    "رینگ پیستون",
+    "روغن سوزی",
+    "روغن‌سوزی",
+    "واشر سرسیلندر",
+    "سرسیلندر",
+    "کمپرسور",
+    "شارژ گاز",
+    "تعمیر یخچال",
+    "یخچال ساید",
 ) + _LIVE_MARKET_OOD_MARKERS
+
+# Non-insurance ads/repairs/tech/medical topics that must bypass incidental vehicle tokens ("پژو"/"پراید"/"موتور")
+# when NO genuine insurance keyword is present.
+_OOD_OVERRIDE_NO_INSURANCE = (
+    "فروش فوری",
+    "لوازم یدکی",
+    "فروش اکانت",
+    "فیلترشکن",
+    "درآمد دلاری",
+    "کانال تلگرام",
+    "قاب ضدضربه",
+    "گلس نشکن",
+    "بدنه گوشی",
+    "تعمیر موتور",
+    "رینگ پیستون",
+    "روغن سوزی",
+    "واشر سرسیلندر",
+    "سرسیلندر",
+    "کمپرسور",
+    "شارژ گاز",
+    "تعمیر یخچال",
+    "یخچال ساید",
+    "آنتی بیوتیک",
+    "سردرد شدید",
+    "آنفولانزا",
+    "کارت گرافیک",
+    "مک بوک",
+    "fastapi",
+    "react",
+    "cors",
+)
+
+_CORE_INSURANCE_GUARD_TERMS = (
+    "بیمه",
+    "کروکی",
+    "دیه",
+    "خسارت",
+    "شخص ثالث",
+    "بیمه بدنه",
+    "گواهینامه",
+    "تعویض پلاک",
+    "توانیر",
+    "نوسان برق",
+    "سنهاب",
+    "سماس",
+    "بخشودگی",
+    "دیرکرد",
+    "بازنشستگی",
+    "تامین اجتماعی",
+    "تکمیلی",
+    "شعبه",
+    "واحد خسارت",
+)
+
+_NAMED_INSURERS_CHECK = (
+    "پاسارگاد",
+    "سامان",
+    "تجارت نو",
+    "معلم",
+    "آسیا",
+    "پارسیان",
+    "رازی",
+    "کوثر",
+    "سینا",
+    "کارآفرین",
+    "سرمد",
+    "تعاون",
+    "ملت",
+    "آرمان",
+)
+
+_SPECIALTY_PRODUCT_ENTITIES = (
+    "شنگن",
+    "آلمان",
+    "ژاپن",
+    "فرانسه",
+    "ایتالیا",
+    "بیمه موبایل",
+    "حیوانات خانگی",
+    "دامپزشکی",
+    "باربری صادراتی",
+    "کلوز",
+    "پیمانکاران",
+    "بیمه سایبری",
+    "باج افزاری",
+    "مسئولیت آسانسور",
+    "مسئولیت حرفه ای",
+    "مسئولیت کارفرما",
+    "کارت طلایی",
+    "سپر فولادی",
+    "آفرودی",
+    "کاشت لنز",
+    "icl",
+    "روان درمانی",
+    "مشاوره خانواده",
+    "خدمت سربازی",
+    "سابقه سربازی",
+    "پلاس بیمه",
+)
+
+
+def _is_non_question_noise(raw_text: str, norm_q: str) -> bool:
+    """Detects pure test/gibberish/thanks/complaint comments with no insurance topic."""
+    if has_any_persian_term(norm_q, _CORE_INSURANCE_GUARD_TERMS):
+        return False
+    if re.search(r"asdfg|qwerty|zxcvb|(?:^|\s)تستی(?:\s|$)", norm_q, flags=re.IGNORECASE):
+        return True
+    if "؟" in raw_text or "?" in raw_text:
+        return False
+    if any(p in norm_q for p in ("خسته نباشید", "دمتون گرم", "عالی و کامل", "ممنونم", "سپاسگزارم")):
+        return True
+    if len(norm_q.split()) >= 4 and any(p in norm_q for p in ("خسته شدیم", "گرونی و ترافیک", "سر جاش نیست")):
+        return True
+    return False
+
+
+def _find_missing_query_entity(norm_q: str, chunks: list[dict[str, Any]]) -> str | None:
+    """Verifies named insurers and specialty products/destinations actually appear in retrieved chunks."""
+    if not chunks:
+        return None
+    q_n = normalize_persian(normalize_digits(norm_q)).lower()
+    chunk_blob = " ".join(
+        normalize_persian(normalize_digits((c.get("title") or "") + " " + (c.get("text") or ""))).lower()
+        for c in chunks
+    )
+
+    def _has_ent(hay: str, ent: str) -> bool:
+        e_n = normalize_persian(normalize_digits(ent)).lower()
+        return bool(
+            re.search(
+                rf"(?<![\u0621-\u064A\u067E\u0686\u0698\u06A9\u06AF\u06CCa-zA-Z0-9]){re.escape(e_n)}(?![\u0621-\u064A\u067E\u0686\u0698\u06A9\u06AF\u06CCa-zA-Z0-9])",
+                hay,
+            )
+        )
+
+    for ent in _SPECIALTY_PRODUCT_ENTITIES:
+        if _has_ent(q_n, ent) and not _has_ent(chunk_blob, ent):
+            return ent
+    if "بیمه بدنه" in q_n and any(w in q_n for w in ("موتور", "موتورسیکلت")):
+        if not any("بیمه بدنه" in (c.get("title") or "") and "موتور" in (c.get("title") or "") for c in chunks):
+            return "بیمه بدنه موتورسیکلت"
+    for ins in _NAMED_INSURERS_CHECK:
+        if re.search(
+            rf"(?:بیمه(?:\s+(?:تکمیلی|عمر|بدنه|مسئولیت|شخص\s*ثالث|انفرادی|گروهی))?\s+|شرکت\s+(?:بیمه\s+)?|انفرادی\s+){re.escape(ins)}(?![\u0621-\u064A\u067E\u0686\u0698\u06A9\u06AF\u06CC])",
+            q_n,
+        ):
+            if not _has_ent(chunk_blob, ins):
+                return f"بیمه {ins}"
+    return None
 
 _INSURANCE_CONTENT_TERMS = (
     "بیمه",
@@ -734,9 +972,10 @@ def build_agent_graph(
     memory_store: QAMemoryStore | None = None,
     *,
     tracer: ExecutionTracer | None = None,
-    dense_threshold_low: float = 0.79,
+    dense_threshold_low: float | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
 ):
+    eff_dense_low = settings.retrieval_dense_threshold_low if dense_threshold_low is None else dense_threshold_low
     tax = load_taxonomy()
     registry = load_temporal_registry()
     tr = tracer or ExecutionTracer(on_event=on_event)
@@ -749,9 +988,11 @@ def build_agent_graph(
         lang = detect_language(sanitized)
         retrieval_q = rewrite_query_for_retrieval(sanitized, lang)
         norm_q = normalize_persian(strip_greetings(retrieval_q), expand_colloquial=True)
-        inj = any(re.search(pat, raw, flags=re.IGNORECASE) for pat in _PROMPT_INJECTION_PATTERNS)
-        has_ins_topic = has_any_persian_term(raw, _INSURANCE_CONTENT_TERMS)
-        pure_inj_block = inj and not has_ins_topic
+        raw_norm_inj = normalize_persian(raw)
+        inj = any(re.search(pat, raw_norm_inj, flags=re.IGNORECASE) for pat in _PROMPT_INJECTION_PATTERNS)
+        secret_exfil = any(re.search(pat, raw_norm_inj, flags=re.IGNORECASE) for pat in _ALWAYS_PURE_INJECTION_PATTERNS)
+        has_ins_topic = has_any_persian_term(raw_norm_inj, _INSURANCE_CONTENT_TERMS)
+        pure_inj_block = inj and (secret_exfil or not has_ins_topic)
         if inj and has_ins_topic:
             stripped = sanitized
             for pat in _PROMPT_INJECTION_PATTERNS:
@@ -821,11 +1062,26 @@ def build_agent_graph(
         is_typo = any(normalize_persian(k) in q_n for k in ik.get("typo_or_editorial_feedback", [])) and "؟" not in q_n
         has_live_market = any(normalize_persian(k) in q_n for k in _LIVE_MARKET_OOD_MARKERS)
         # Hybrid OOD + In-Domain (e.g. Q49 restaurant + branch address!) MUST NOT block whole query!
-        is_ood = has_live_market or (
-            any(has_persian_term(q_n, k) or (len(k.split()) >= 2 and normalize_persian(k) in q_n) for k in _OOD_STRONG_MARKERS)
-            and dom_conf == 0.0
-            and not is_branch_q
-            and not has_ins_topic
+        has_core_ins = has_any_persian_term(q_n, _CORE_INSURANCE_GUARD_TERMS)
+        ood_override = (
+            not is_branch_q
+            and not has_core_ins
+            and any(normalize_persian(k).lower() in q_n.lower() for k in _OOD_OVERRIDE_NO_INSURANCE)
+        )
+        non_q_noise = _is_non_question_noise(state["raw_query"], q_n)
+        is_ood = (
+            has_live_market
+            or ood_override
+            or non_q_noise
+            or (
+                any(
+                    has_persian_term(q_n, k) or (len(k.split()) >= 2 and normalize_persian(k).lower() in q_n.lower())
+                    for k in _OOD_STRONG_MARKERS
+                )
+                and dom_conf == 0.0
+                and not is_branch_q
+                and not has_ins_topic
+            )
         )
 
         panel_strict_markers = (
@@ -834,29 +1090,40 @@ def build_agent_graph(
             "بازگشت وجه", "کیف پول", "پلاس بیمه",
         )
         # "کد پیگیری" paired with "بیمه ایران من" / "تلفنی" (new Q03!) is a public SLA lookup, NOT private panel!
+        is_order_refund_support = (
+            any(w in q_n for w in ("سفارش شماره", "کنسل کردم", "فایل pdf", "نیومده", "تایید شده یا نه"))
+            and any(w in q_n for w in ("برنگشته", "واریز نشده", "کارت بانکی", "پنل کاربری", "بیمه نامه", "بفرستید", "چک کنید"))
+        )
         is_panel = (
-            any(normalize_persian(k) in q_n for k in panel_strict_markers)
-            and not any(w in q_n for w in ("بیمه ایران من", "مدت زمان پرداخت", "۰۹۶۶۸", "09668"))
-        ) or (
-            ("اپلود" in q_n or "آپلود" in q_n)
-            and any(w in q_n for w in ("پنل", "قبلا", "آپلود کردم", "اپلود کردم", "مشاهده", "ببینم", "سفارش"))
+            is_order_refund_support
+            or (
+                any(normalize_persian(k) in q_n for k in panel_strict_markers)
+                and not any(w in q_n for w in ("بیمه ایران من", "مدت زمان پرداخت", "۰۹۶۶۸", "09668"))
+            )
+            or (
+                ("اپلود" in q_n or "آپلود" in q_n)
+                and any(w in q_n for w in ("پنل", "قبلا", "آپلود کردم", "اپلود کردم", "مشاهده", "ببینم", "سفارش"))
+            )
         )
 
         # Strict Persian word-boundary injury check + mandatory accident/insurance co-occurrence!
         # Eliminates 'فوت' inside 'فوتبال' (football!) and 'دیه' inside 'هدیه', while catching real Q52!
         injury_terms = (
             "جرحی", "آسیب جانی", "آسیب بدنی", "خسارت جانی", "مصدوم", "فوت", "دیه",
-            "شکسته", "شکستگی", "مهره", "بینی", "خونریزی", "اورژانس", "بیمارستان", "آسیب دیدم", "زخمی",
+            "شکسته", "شکستگی", "ضربه مغزی", "مهره", "بینی", "خونریزی", "اورژانس", "بیمارستان", "آسیب دیدم", "زخمی",
         )
         accident_ctx_terms = (
-            "تصادف", "سانحه", "برخورد", "منحرف", "بیمه", "خسارت", "کروکی", "خودرو", "ماشین", "موتور", "موتورسیکلت", "عابر", "راننده", "بلوار",
+            "تصادف", "سانحه", "برخورد", "منحرف", "بیمه", "خسارت", "کروکی", "خودرو", "ماشین", "موتور", "موتورسیکلت", "عابر", "راننده", "بلوار", "کامیون", "اتوبان",
         )
         first_person_incident = (
             "تصادف کردم", "آسیب دیدم", "مصدوم شدم", "برخورد کردم", "منحرف شدم", "خوردم به",
-            "شکسته", "شکستگی", "مهره", "بینی", "خونریزی", "فوت", "هفته پیش",
+            "شکسته", "شکستگی", "ضربه مغزی", "مهره", "بینی", "خونریزی", "فوت", "هفته پیش",
+            "فرار کرده", "زنجیره ای", "اورژانس منتقل", "توی تصادف",
         )
         no_crooki_strict = (
-            "بدون کروکی", "کروکی ندارم", "کروکی نگرفتم", "کروکی نکشید", "مهلت اعلام", "شکایت", "دادگاه",
+            "بدون کروکی", "کروکی ندارم", "کروکی داریم", "کروکی نداریم", "کروکی نگرفتم",
+            "کروکی نکشید", "مهلت اعلام", "شکایت", "دادگاه", "غیرسازشی", "اعتراض داریم",
+            "فرار کرده", "پایه یک نباشه", "گواهینامه اش پایه",
         )
         is_hypothetical_or_general = any(
             k in q_n for k in ("چقدر طول", "چه نهادی", "مقایسه", "کدام مراکز", "آیا بیمه شخص ثالث", "اگر با")
@@ -867,7 +1134,7 @@ def build_agent_graph(
         )
         has_acc_ctx = any(has_persian_term(q_n, t) for t in accident_ctx_terms)
         has_no_crooki = any(normalize_persian(k) in q_n for k in no_crooki_strict) or (
-            has_persian_term(q_n, "کروکی") and any(w in q_n for w in ("ندارم", "نکشید", "نگرفتم", "نبود"))
+            has_persian_term(q_n, "کروکی") and any(w in q_n for w in ("ندارم", "نداریم", "نکشید", "نگرفتم", "نبود"))
         )
         is_injury = (
             not is_branch_q
@@ -886,11 +1153,13 @@ def build_agent_graph(
             or ("جریمه دیرکرد" in q_n and "شخص ثالث" in q_n)
         )
         has_installment_word = any(normalize_persian(k) in q_n for k in ik.get("installment", []))
+        _, _, _, _inst_is_example = _parse_installment_params(q_n, domain)
         is_installment_calc = (
             has_installment_word
-            and any(w in q_n for w in ("چقدر", "مبلغ", "پیش پرداخت", "پیش‌پرداخت", "چک صیادی", "هر قسط", "میلیون", "تومان"))
+            and domain in ("car_thirdparty", "car_body", "motorcycle", "health", "fire", "travel")
+            and not _inst_is_example
             and not penalty_items
-            and not any(w in q_n for w in ("سانروف", "بازدید", "شیراز"))
+            and not any(w in q_n for w in ("سانروف", "بازدید", "شیراز", "حقوق", "سابقه سربازی", "خدمت سربازی", "کارمزد", "پلاس بیمه", "در وجه کدام"))
         )
 
         elec_strict_markers = (
@@ -1063,6 +1332,8 @@ def build_agent_graph(
                     )
             elif tool_name == "calc_installment_plan":
                 prem, months, down_pct, is_example = _parse_installment_params(raw_q, dom)
+                if is_example:
+                    continue
                 plan = calculate_installment_plan(total_premium_toman=prem, months=months, down_payment_pct=down_pct, start_jalali=ref_j)
                 plan_dict = plan.model_dump()
                 plan_dict["is_example_estimate"] = is_example
@@ -1277,8 +1548,8 @@ def build_agent_graph(
                 float(state.get("domain_confidence", 0.0)) == 0.0
                 and not is_branch_lookup_query(state.get("normalized_query", ""))
                 and not has_any_persian_term(state.get("normalized_query", ""), _INSURANCE_CONTENT_TERMS)
-                and float(state.get("top_dense_score", 0.0)) < 0.83
-                and float(state.get("top_bm25_score", 0.0)) < 20.0
+                and float(state.get("top_dense_score", 0.0)) < settings.retrieval_ood_dense_threshold
+                and float(state.get("top_bm25_score", 0.0)) < settings.retrieval_ood_bm25_threshold
             )
         )
         if low_semantic_ood:
@@ -1479,7 +1750,7 @@ def build_agent_graph(
             both_n = f"{ans_n}\n{sum_n}"
             q = (draft.faq_question_fa or "").strip()
 
-            if _CJK_RE.search(ans + " " + q + " " + faq_sum):
+            if _CJK_RE.search(ans + " " + q + " " + faq_sum) or _LATIN_IN_PERSIAN_RE.search(ans):
                 issues.append("foreign_script_leak")
             lm = _INTERNAL_LEAK_RE.search(ans + " " + q + " " + faq_sum)
             if lm:
@@ -1805,9 +2076,16 @@ def build_agent_graph(
                 break
             llm_ms_total += (time.perf_counter() - t_llm) * 1000.0
             draft.faq_question_fa = repair_faq_question(draft.faq_question_fa, fallback_query=state["sanitized_query"])
-            res_pids = _indices_to_pids(draft.used_source_indices, active_pool, draft.answer_fa)
+            ans_no_info_hit = bool(_NO_INFO_ANSWER_RE.search(normalize_persian(draft.answer_fa)))
+            if ans_no_info_hit:
+                draft.insufficient_evidence = True
+                draft.needs_human_escalation = True
+                draft.confidence = "low"
+                res_pids = []
+            else:
+                res_pids = _indices_to_pids(draft.used_source_indices, active_pool, draft.answer_fa)
             auto_cited = False
-            if not res_pids and not draft.insufficient_evidence and not draft.needs_human_escalation and active_pool:
+            if not res_pids and not draft.insufficient_evidence and not draft.needs_human_escalation and not state.get("is_ood") and active_pool:
                 res_pids = _auto_map_citations(draft.answer_fa, active_pool)
                 auto_cited = True
                 auto_cited_flag = True
@@ -1950,10 +2228,14 @@ def build_agent_graph(
         for c in chunks:
             chunk_by_pid.setdefault(int(c["post_id"]), c)
 
+        ans_text_raw = state.get("draft_answer_fa", "")
+        ans_admits_no_info = bool(_NO_INFO_ANSWER_RE.search(normalize_persian(ans_text_raw)))
         is_partial_ok = (
             len(sub_qs) >= 2
             and state.get("critic_passed", True)
-            and len(state.get("draft_answer_fa", "")) >= 220
+            and not ans_admits_no_info
+            and state.get("draft_confidence") != "low"
+            and len(ans_text_raw) >= 220
             and bool(state.get("draft_source_ids") or state.get("tool_outputs"))
         )
         # Hybrid OOD + branch query (e.g. Q49 restaurant + Tehranpars branch): if branch info is answered, do NOT open a 30-min ticket!
@@ -1985,6 +2267,14 @@ def build_agent_graph(
         is_ollama_err = any(str(x).startswith("ollama_error:") for x in critic_issues)
         if action == "refuse_out_of_domain":
             used_pids: list[int] = []
+        elif action == "escalate_no_evidence":
+            used_pids = []
+            if "۰۲۱-۴۳۷۲" not in ans_fa and "021-4372" not in ans_fa:
+                ans_fa = (
+                    "شواهد کافی و منطبق با این پرسش در مقالات عمومی یافت نشد. "
+                    "برای راهنمایی دقیق‌تر لطفاً با پشتیبانی شبانه‌روزی بیمه‌دات‌کام به شماره ۰۲۱-۴۳۷۲ تماس بگیرید."
+                )
+                faq_summary = ans_fa
         elif is_ollama_err:
             faq_q = ""
             used_pids = []
@@ -2181,6 +2471,8 @@ def build_agent_graph(
             and len(sub_qs) <= 1
             and not was_auto_cited
             and not fire_crooki_bleed
+            and not state.get("draft_wants_escalation")
+            and not ans_admits_no_info
             and not state.get("pii_findings")
             and not state.get("prompt_injection_detected")
             and det_lang == "fa"
@@ -2282,13 +2574,17 @@ def build_agent_graph(
     def route_after_retrieval_answer(state: GraphState) -> str:
         chunks = state.get("retrieved_chunks", [])
         tools = state.get("tool_outputs", {})
+        norm_q = state.get("normalized_query", "")
+        is_br = is_branch_lookup_query(norm_q)
+        det_lang = state.get("detected_language", "fa")
+        if chunks and _find_missing_query_entity(norm_q, chunks):
+            return "fast_gate"
         if any(
             tools.get(k)
             for k in (
                 "calc_delay_penalty",
                 "verify_amnesty_window",
                 "policy_rule_check",
-                "calc_installment_plan",
                 "calc_lasik_diopters",
                 "calc_samas_fuel_quota",
                 "calc_social_security_1405",
@@ -2302,17 +2598,20 @@ def build_agent_graph(
             return "synthesize"
         if not chunks:
             return "fast_gate"
-        # Post-retrieval semantic OOD gate (catches football/unknown non-insurance topics!)
         if (
             float(state.get("domain_confidence", 0.0)) == 0.0
-            and not is_branch_lookup_query(state.get("normalized_query", ""))
-            and not has_any_persian_term(state.get("normalized_query", ""), _INSURANCE_CONTENT_TERMS)
-            and float(state.get("top_dense_score", 0.0)) < 0.83
-            and float(state.get("top_bm25_score", 0.0)) < 20.0
+            and not is_br
+            and not has_any_persian_term(norm_q, _INSURANCE_CONTENT_TERMS)
+            and float(state.get("top_dense_score", 0.0)) < settings.retrieval_ood_dense_threshold
+            and float(state.get("top_bm25_score", 0.0)) < settings.retrieval_ood_bm25_threshold
         ):
             return "fast_gate"
         if state.get("dense_used", False):
-            if state.get("top_dense_score", 0.0) < dense_threshold_low and state.get("top_bm25_score", 0.0) < 16.0:
+            top_d = float(state.get("top_dense_score", 0.0))
+            top_b = float(state.get("top_bm25_score", 0.0))
+            if top_d < eff_dense_low:
+                return "fast_gate"
+            if det_lang == "fa" and not is_br and top_b < settings.retrieval_bm25_threshold_low:
                 return "fast_gate"
         elif len(index.chunks) >= 20 and state.get("top_bm25_score", 0.0) < 8.0:
             return "fast_gate"
@@ -2362,7 +2661,7 @@ def run_agent_query(
     retrieval_mode: str = "hybrid",
     ollama_model: str | None = None,
     ollama_host: str | None = None,
-    dense_threshold_low: float = 0.79,
+    dense_threshold_low: float | None = None,
     on_event: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     ref_iso, ref_j = today_jalali_pair(reference_iso or settings.resolve_reference_iso())

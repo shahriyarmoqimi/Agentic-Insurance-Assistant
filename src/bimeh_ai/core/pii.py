@@ -44,7 +44,7 @@ _LABELED_SHEBA_RE = re.compile(
 )
 _SHEBA_RE = re.compile(r"\bIR[\s\-]?(\d[\s\-]?){24}\b", re.IGNORECASE)
 _CARD_RE = re.compile(r"(?<!\d)(\d{4})[\s\-]?(\d{4})[\s\-]?(\d{4})[\s\-]?(\d{4})(?!\d)")
-_MOBILE_RE = re.compile(r"(?<!\d)(?:\+98|0098|0)9\d{9}(?!\d)")
+_MOBILE_RE = re.compile(r"(?<!\d)(?:\+98|0098|0)[\s\-]?9\d{2}[\s\-]?\d{3}[\s\-]?\d{4}(?!\d)")
 _LABELED_NAT_ID_RE = re.compile(r"((?:کد\s*ملی|کدملی)[^\d\n]{0,16})(\d{10})(?!\d)")
 _NAT_ID_RE = re.compile(r"(?<!\d)\d{10}(?!\d)")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")

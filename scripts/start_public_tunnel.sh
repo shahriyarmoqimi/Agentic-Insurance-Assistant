@@ -4,7 +4,8 @@
 # and ask questions about the articles using this laptop's GPU.
 #
 # Supports:
-#   --provider auto          (default) Try Cloudflare HTTP/2 first; fall back to localhost.run SSH HTTPS
+#   --provider auto          (default) Try zrok2 first (if installed & enabled), then Cloudflare HTTP/2, then localhost.run
+#   --provider zrok          zrok2 public share (~18x faster than localhost.run, 5-10 GB/day free tier)
 #   --provider cloudflare    Cloudflare Quick Tunnel only (verifies HTTP 200 before reporting ready)
 #   --provider localhostrun  Instant HTTPS via ssh -> localhost.run (works even when VPN blocks port 7844)
 #
@@ -16,7 +17,7 @@
 set -euo pipefail
 
 DEMO_KEY=""
-RATE_LIMIT=6
+RATE_LIMIT=26
 PORT=8000
 PROVIDER="auto"
 PROTOCOL="http2"
@@ -33,7 +34,7 @@ while [[ $# -gt 0 ]]; do
     --pages-url) GITHUB_PAGES_URL="${2:-$GITHUB_PAGES_URL}"; shift 2 ;;
     --update-config) UPDATE_CONFIG=true; shift ;;
     -h|--help)
-      echo "Usage: $0 [--demo-key CODE] [--provider auto|cloudflare|localhostrun] [--protocol http2|quic|auto] [--rate-limit N] [--port PORT] [--pages-url URL] [--update-config]"
+      echo "Usage: $0 [--demo-key CODE] [--provider auto|zrok|cloudflare|localhostrun] [--protocol http2|quic|auto] [--rate-limit N] [--port PORT] [--pages-url URL] [--update-config]"
       exit 0
       ;;
     *)
@@ -44,9 +45,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$PROVIDER" in
-  auto|cloudflare|localhostrun) ;;
-  *) echo "Invalid --provider '$PROVIDER'. Use: auto, cloudflare, or localhostrun." >&2; exit 1 ;;
+  auto|zrok|zrok2|cloudflare|localhostrun) ;;
+  *) echo "Invalid --provider '$PROVIDER'. Use: auto, zrok, cloudflare, or localhostrun." >&2; exit 1 ;;
 esac
+[[ "$PROVIDER" == "zrok2" ]] && PROVIDER="zrok"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -57,12 +59,20 @@ if [[ ! -x "$VENV_PY" ]]; then
   exit 1
 fi
 
+ZROK_BIN="$(command -v zrok2 || true)"
+if [[ -z "$ZROK_BIN" && -x "$HOME/.local/bin/zrok2" ]]; then
+  ZROK_BIN="$HOME/.local/bin/zrok2"
+fi
 CF_BIN="$(command -v cloudflared || true)"
 if [[ -z "$CF_BIN" && -x "$HOME/.local/bin/cloudflared" ]]; then
   CF_BIN="$HOME/.local/bin/cloudflared"
 fi
 SSH_BIN="$(command -v ssh || true)"
 
+if [[ "$PROVIDER" == "zrok" && -z "$ZROK_BIN" ]]; then
+  echo "Error: 'zrok2' not found. Install zrok2 or add ~/.local/bin to PATH." >&2
+  exit 1
+fi
 if [[ "$PROVIDER" == "cloudflare" && -z "$CF_BIN" ]]; then
   echo "Error: 'cloudflared' not found." >&2
   exit 1
@@ -71,8 +81,8 @@ if [[ "$PROVIDER" == "localhostrun" && -z "$SSH_BIN" ]]; then
   echo "Error: 'ssh' not found (required for localhost.run)." >&2
   exit 1
 fi
-if [[ "$PROVIDER" == "auto" && -z "$CF_BIN" && -z "$SSH_BIN" ]]; then
-  echo "Error: Neither 'cloudflared' nor 'ssh' found." >&2
+if [[ "$PROVIDER" == "auto" && -z "$ZROK_BIN" && -z "$CF_BIN" && -z "$SSH_BIN" ]]; then
+  echo "Error: None of 'zrok2', 'cloudflared', or 'ssh' found." >&2
   exit 1
 fi
 
@@ -106,15 +116,82 @@ trap cleanup EXIT INT TERM
 verify_public_health() {
   local base_url="$1"
   local attempts="${2:-8}"
+  local curl_extra=()
+  if [[ "$base_url" == *".zrok.io"* ]]; then
+    curl_extra+=(-H "skip_zrok_interstitial: true")
+  fi
   for _ in $(seq 1 "$attempts"); do
     local code
-    code="$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "$base_url/api/v1/health" 2>/dev/null || echo "000")"
+    code="$(curl -sS -o /dev/null -w "%{http_code}" --max-time 10 "${curl_extra[@]}" "$base_url/api/v1/health" 2>/dev/null || echo "000")"
     if [[ "$code" == "200" ]]; then
       return 0
     fi
     sleep 2
   done
   return 1
+}
+
+try_zrok() {
+  [[ -z "$ZROK_BIN" ]] && return 1
+  local status_out
+  status_out="$("$ZROK_BIN" status 2>&1 || true)"
+  if echo "$status_out" | grep -q "To create a local environment"; then
+    echo "  zrok2 is installed but not enabled. Run: $ZROK_BIN enable <your_account_token>"
+    return 1
+  fi
+
+  local host=""
+  local url=""
+  for attempt in 1 2 3; do
+    : >"$TUNNEL_LOG"
+    echo "[2/3] Starting zrok2 public share (attempt $attempt/3)..."
+    "$ZROK_BIN" share public --headless "http://127.0.0.1:$PORT" >"$TUNNEL_LOG" 2>&1 &
+    TUNNEL_PID=$!
+
+    host=""
+    for _ in $(seq 1 50); do
+      if ! kill -0 "$TUNNEL_PID" 2>/dev/null; then
+        echo "  zrok2 exited early on attempt $attempt (tail log):"
+        tail -n 5 "$TUNNEL_LOG" >&2 || true
+        TUNNEL_PID=""
+        break
+      fi
+      host="$(grep -Eo '[a-zA-Z0-9-]+\.shares\.zrok\.io' "$TUNNEL_LOG" | head -n 1 || true)"
+      if [[ -z "$host" ]]; then
+        host="$(grep -Eo 'https://[a-zA-Z0-9.-]+\.zrok\.io' "$TUNNEL_LOG" | grep -v 'api' | sed 's|^https://||' | head -n 1 || true)"
+      fi
+      if [[ -n "$host" ]]; then
+        break
+      fi
+      sleep 0.5
+    done
+    if [[ -n "$host" ]]; then
+      break
+    fi
+    [[ -n "$TUNNEL_PID" ]] && kill "$TUNNEL_PID" 2>/dev/null || true
+    [[ -n "$TUNNEL_PID" ]] && wait "$TUNNEL_PID" 2>/dev/null || true
+    TUNNEL_PID=""
+    sleep 2
+  done
+
+  if [[ -z "$host" ]]; then
+    echo "  zrok2 could not establish a public share after 3 attempts."
+    return 1
+  fi
+
+  url="https://$host"
+  echo "  Verifying live HTTPS reachability for $url ..."
+  if ! verify_public_health "$url" 8; then
+    echo "  zrok2 share failed live HTTP 200 check."
+    kill "$TUNNEL_PID" 2>/dev/null || true
+    wait "$TUNNEL_PID" 2>/dev/null || true
+    TUNNEL_PID=""
+    return 1
+  fi
+
+  TUNNEL_URL="$url"
+  ACTIVE_PROVIDER="zrok2"
+  return 0
 }
 
 try_cloudflare() {
@@ -240,10 +317,15 @@ echo "  Sidecar OK | $HEALTH_SUMMARY"
 
 TUNNEL_URL=""
 ACTIVE_PROVIDER=""
-if [[ "$PROVIDER" == "cloudflare" ]]; then
+if [[ "$PROVIDER" == "zrok" ]]; then
+  try_zrok || {
+    echo "Error: zrok2 could not establish a live HTTP 200 public share." >&2
+    exit 1
+  }
+elif [[ "$PROVIDER" == "cloudflare" ]]; then
   try_cloudflare || {
     echo "Error: Cloudflare tunnel could not establish a live HTTP 200 connection." >&2
-    echo "Tip: Your VPN/ISP may be blocking port 7844. Re-run with: $0 --provider localhostrun --demo-key \"$DEMO_KEY\"" >&2
+    echo "Tip: Your VPN/ISP may be blocking port 7844. Re-run with: $0 --provider zrok --demo-key \"$DEMO_KEY\"" >&2
     exit 1
   }
 elif [[ "$PROVIDER" == "localhostrun" ]]; then
@@ -252,12 +334,15 @@ elif [[ "$PROVIDER" == "localhostrun" ]]; then
     exit 1
   }
 else
-  if ! try_cloudflare; then
-    echo "  Falling back to localhost.run (SSH HTTPS tunnel)..."
-    try_localhostrun || {
-      echo "Error: Both Cloudflare Tunnel and localhost.run failed." >&2
-      exit 1
-    }
+  if ! try_zrok; then
+    echo "  Falling back to Cloudflare Quick Tunnel..."
+    if ! try_cloudflare; then
+      echo "  Falling back to localhost.run (SSH HTTPS tunnel)..."
+      try_localhostrun || {
+        echo "Error: zrok2, Cloudflare Tunnel, and localhost.run all failed." >&2
+        exit 1
+      }
+    fi
   fi
 fi
 

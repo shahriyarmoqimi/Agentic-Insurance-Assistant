@@ -48,7 +48,9 @@ class QAMemoryStore:
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -98,7 +100,7 @@ class QAMemoryStore:
             existing = conn.execute(
                 "SELECT status FROM qa_memory WHERE memory_id = ?", (safe.memory_id,)
             ).fetchone()
-            if existing and existing["status"] == "verified":
+            if existing and existing["status"] in ("verified", "rejected", "invalidated"):
                 return self.get(safe.memory_id) or safe
             conn.execute(
                 """

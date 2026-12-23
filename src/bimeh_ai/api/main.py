@@ -377,6 +377,17 @@ async def lifespan(_app: FastAPI):
     _build_guards()
     articles_file = settings.data_dir / "corpus" / "articles.json"
     _STATE["articles"] = json.loads(articles_file.read_text(encoding="utf-8")) if articles_file.exists() else []
+    try:
+        _, _ref_j = today_jalali_pair(settings.resolve_reference_iso())
+        _cur_hashes = {
+            int(a["id"]): str(a["content_hash"])
+            for a in _STATE["articles"]
+            if a.get("id") and a.get("content_hash")
+        }
+        if _cur_hashes:
+            _STATE["memory"].invalidate_by_article_hashes(_cur_hashes, updated_jalali=_ref_j)
+    except Exception:
+        pass
     yield
 
 
@@ -526,8 +537,10 @@ def list_articles(limit: int = 250):
 @app.post("/api/v1/ask")
 async def ask(req: AskRequest, request: Request):
     selected_model = _normalize_model_tag(req.model) if req.model else None
+    _require_demo_key(request)
+    if not req.use_llm and _is_tunneled(request):
+        _enforce_rate_limit(request)
     if req.use_llm:
-        _require_demo_key(request)
         if len(req.query) > 1000:
             raise HTTPException(
                 status_code=400,
@@ -546,11 +559,17 @@ async def ask(req: AskRequest, request: Request):
             )
         _enforce_rate_limit(request)
 
-    ref_iso = (
-        jalali_to_gregorian(req.reference_jalali).isoformat()
-        if req.reference_jalali
-        else settings.resolve_reference_iso()
-    )
+    try:
+        ref_iso = (
+            jalali_to_gregorian(req.reference_jalali).isoformat()
+            if req.reference_jalali
+            else settings.resolve_reference_iso()
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="فرمت reference_jalali نامعتبر است (مثال صحیح: 1405/09/28).",
+        ) from exc
     gpu_q: GPUQueueManager = _STATE["gpu_queue"]
     try:
         if req.use_llm:
@@ -618,7 +637,8 @@ def llms_txt():
 
 
 @app.get("/api/v1/memory")
-def list_memory(status: str | None = None):
+def list_memory(request: Request, status: str | None = None):
+    _require_demo_key(request)
     _, ref_j = today_jalali_pair(settings.resolve_reference_iso())
     mem: QAMemoryStore = _STATE["memory"]
     return [e.model_dump() for e in mem.list_entries(status=status, reference_jalali=ref_j)]
@@ -671,7 +691,10 @@ def sodour_yar_golden_cases() -> list[dict[str, Any]]:
 
 @app.post("/api/v1/sodour-yar/generate-card", response_model=CardGenerateResponse, tags=["sodor-yar"])
 @app.post("/v1/generate-card", response_model=CardGenerateResponse, tags=["sodor-yar"])
-async def generate_vehicle_card(payload: CardGenerateRequest) -> CardGenerateResponse:
+async def generate_vehicle_card(payload: CardGenerateRequest, request: Request) -> CardGenerateResponse:
+    _require_demo_key(request)
+    if _is_tunneled(request):
+        _enforce_rate_limit(request)
     normalized_plate = normalize_plate_value(payload.plate)
     if not normalized_plate.is_complete():
         raise HTTPException(
