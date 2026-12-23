@@ -87,7 +87,7 @@ export interface AgentResponse {
   domain_scope: string;
   domain_label_fa: string;
   intents: string[];
-  action: "answer" | "escalate_sensitive" | "escalate_no_evidence" | "clarify_typo";
+  action: "answer" | "escalate_sensitive" | "escalate_no_evidence" | "clarify_typo" | "refuse_out_of_domain";
   needs_human_escalation: boolean;
   confidence: "high" | "medium" | "low";
   faq_question_fa: string;
