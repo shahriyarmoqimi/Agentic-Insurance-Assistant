@@ -246,7 +246,6 @@ def chunk_markdown(
             if len(blk) <= 2600:
                 _emit_chunk([blk], h_path)
             else:
-                # Split oversized tables strictly at row boundaries while repeating header + separator!
                 t_lines = blk.splitlines()
                 has_hdr = len(t_lines) >= 2 and "---" in t_lines[1]
                 hdr_lines = t_lines[:2] if has_hdr else []

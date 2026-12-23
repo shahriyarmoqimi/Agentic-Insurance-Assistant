@@ -32,6 +32,21 @@ active_tariffs:
         daily_toman: 32240
         annual_cap_toman: 11767600
         source_ref: "بخشنامه نرخ پایه ثالث ۱۴۰۵ (مقاله ۳۹۵۵)"
+      truck_up_to_1_ton:
+        label_fa: "بارکش تا ۱ تن"
+        daily_toman: 25221
+        annual_cap_toman: 9205665
+        source_ref: "بخشنامه نرخ پایه ثالث ۱۴۰۵ (مقاله ۳۹۵۵)"
+      truck_1_to_3_ton:
+        label_fa: "بارکش بیش از ۱ تن تا ۳ تن"
+        daily_toman: 30495
+        annual_cap_toman: 11130675
+        source_ref: "بخشنامه نرخ پایه ثالث ۱۴۰۵ (مقاله ۳۹۵۵)"
+      truck_3_to_5_ton:
+        label_fa: "بارکش بیش از ۳ تن تا ۵ تن"
+        daily_toman: 38523
+        annual_cap_toman: 14060895
+        source_ref: "بخشنامه نرخ پایه ثالث ۱۴۰۵ (مقاله ۳۹۵۵)"
     motorcycle_daily_penalty_toman:
       moped:
         label_fa: "موتورسیکلت گازی"

@@ -10,9 +10,6 @@ import re
 
 from bimeh_ai.core.persian import normalize_digits
 
-_HDR_BRANCH_CITY = "شهر نشانی تلفن مسئول شعبه کد شعبه"
-_HDR_BRANCH_CITY_PHONE = "شهر نشانی تلفن (۰۶۱) مسئول شعبه کد شعبه"
-_HDR_BRANCH_CITY_041 = "شهر نشانی تلفن (۰۴۱) مسئول شعبه کد شعبه"
 _HDR_BRANCH_NOCITY_PAT = re.compile(
     r"^(نشانی\s+(?:شماره\s+)?تلفن(?:\s+واحد\s+خسارت[^م]{0,40})?(?:\s*\([۰-۹0-9]+\))?\s+مسئول\s+شعبه\s+کد\s+شعبه)\s+(.+)$"
 )
@@ -35,7 +32,6 @@ _HDR_CENTERS_PAT = re.compile(
     r"^(نام\s+مرکز\s+آدرس\s+شماره\s+تلفن)\s+(.+)$"
 )
 
-# Row-level tokenizers for flattened tables
 _PHONE_TOK_RE = re.compile(
     r"(?:۰[۰-۹]{2,3}[-\s]?[۰-۹]{7,9}|0[0-9]{2,3}[-\s]?[0-9]{7,9}|"
     r"[۰-۹]{7,8}(?:\s*[-–]\s*[۰-۹]{1,8})?|[0-9]{7,8}(?:\s*[-–]\s*[0-9]{1,8})?)"
@@ -69,14 +65,11 @@ def _md_table(headers: list[str], rows: list[list[str]]) -> str:
 
 
 def _parse_branch_rows(body: str, *, has_city: bool) -> list[list[str]]:
-    """Splits flattened branch directory rows delimited by trailing 3-4 digit branch code."""
     rows: list[list[str]] = []
-    # Split cleanly right after each trailing phone+manager+code record
     pos = 0
     for m_code in _CODE_END_RE.finditer(body):
         seg = body[pos : m_code.start()].strip()
         code = m_code.group(1)
-        # Ensure segment contains a phone number (avoids splitting on street numbers like "پلاک ۱۶۰")
         phone_matches = list(_PHONE_TOK_RE.finditer(seg))
         if not phone_matches:
             continue
@@ -84,10 +77,8 @@ def _parse_branch_rows(body: str, *, has_city: bool) -> list[list[str]]:
         left = seg[: m_ph.start()].strip()
         phone = _clean(m_ph.group(0))
         manager = _clean(seg[m_ph.end() :])
-        # Guard against matching address numbers after phone (manager must have Persian letters, >= 3 chars)
         if len(manager) < 3 or not re.search(r"[\u0600-\u06FF]{2,}", manager):
             continue
-        # Ensure left side looks like an address (not empty)
         if len(left) < 5:
             continue
         if has_city:
@@ -116,7 +107,6 @@ def _parse_penalty_rows(body: str) -> list[list[str]]:
         num_ascii = normalize_digits(m.group(2))
         if not num_ascii.isdigit() or not (1000 <= int(num_ascii) <= 200000):
             continue
-        # Avoid grabbing "1405" or "20" inside labels
         if int(num_ascii) in (1402, 1403, 1404, 1405, 1406):
             continue
         label = _clean(body[pos : m.start(2)])
@@ -128,15 +118,10 @@ def _parse_penalty_rows(body: str) -> list[list[str]]:
 
 
 def _parse_moto_70cc_rows(body: str) -> list[list[str]]:
-    rows: list[list[str]] = []
-    for m in _MOTO_ROW_RE.finditer(body):
-        rows.append([_clean(m.group(1)), _clean(m.group(2)), _clean(m.group(3))])
-    return rows
+    return [[_clean(m.group(1)), _clean(m.group(2)), _clean(m.group(3))] for m in _MOTO_ROW_RE.finditer(body)]
 
 
 def _parse_school_rows(body: str) -> list[list[str]]:
-    """Splits driving school table into (name, address, phone) rows."""
-    # Common Tehran street markers separating school name from street address
     addr_start_re = re.compile(
         r"\s+(?=(?:خیابان|انتهای|میدان|بلوار|جاده|فدائیان|یافت[\u200c\s]*آباد|شهید|ستارخان|پاسداران|نبرد|کارگر|آزادی|ولیعصر|بزرگراه|چهارراه|سه[\u200c\s]*راه|تهرانپارس))"
     )
@@ -146,17 +131,13 @@ def _parse_school_rows(body: str) -> list[list[str]]:
         phone = _clean(m.group(2))
         am = addr_start_re.search(left)
         if am:
-            name = _clean(left[: am.start()])
-            addr = _clean(left[am.start() :])
+            rows.append([_clean(left[: am.start()]), _clean(left[am.start() :]), phone])
         else:
-            name = left
-            addr = ""
-        rows.append([name, addr, phone])
+            rows.append([left, "", phone])
     return rows
 
 
 def _parse_fire_matrix_rows(body: str) -> list[list[str]]:
-    # Known explicit row starts inside power-surge comparison table
     markers = (
         "بیمه همگانی در قبض برق",
         "بیمه آتش‌سوزی",
@@ -174,15 +155,11 @@ def _parse_fire_matrix_rows(body: str) -> list[list[str]]:
     rows: list[list[str]] = []
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
-        name = _clean(m.group(1))
-        rest = _clean(body[m.end() : end])
-        rows.append([name, rest])
+        rows.append([_clean(m.group(1)), _clean(body[m.end() : end])])
     return rows
 
 
 def _parse_centers_rows(body: str) -> list[list[str]]:
-    """Splits (name, address, phone) center tables such as Tehran Iran Insurance claim centers."""
-    # Split after each phone sequence (09668 or 8-digit landline numbers possibly joined with dash)
     end_phone_re = re.compile(
         r"((?:۰۹۶۶۸|09668|[۰-۹]{8}(?:\s*[–-]\s*[۰-۹]{4,8})*|[0-9]{8}(?:\s*[–-]\s*[0-9]{4,8})*))"
         r"(?=\s+(?:مرکز|مجتمع|شعبه|اداره|واحد|ساختمان)|$)"
@@ -260,6 +237,4 @@ def structure_flattened_tables(markdown: str) -> str:
     """Reconstructs flattened corpus tables into pipe-delimited Markdown tables line by line."""
     if not markdown:
         return ""
-    lines = markdown.splitlines()
-    out = [_structure_line(ln) for ln in lines]
-    return "\n".join(out)
+    return "\n".join(_structure_line(ln) for ln in markdown.splitlines())

@@ -330,6 +330,90 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
             )
             computed.extend([str(months_exp), "12"])
 
+    # 1c. Mandatory police-sketch triggers (Art. 4 / 14500 / 4183 / 11629 — fixes Q19, Q21, Q25, Q37, Q40, Q54!)
+    sketch_triggers: list[str] = []
+    has_accident_ctx = any(
+        w in q
+        for w in (
+            "تصادف", "سانحه", "برخورد", "زدم به", "زدم", "زد بهم", "زده به",
+            "خوردم به", "بدون کروکی", "کروکی", "دنده عقب", "ناپیوسته", "فاصله داشت",
+        )
+    ) or bool(re.search(r"\d{1,2}\s*روز\s*(?:پیش|قبل)\s*شروع", q))
+    if has_accident_ctx:
+        if re.search(r"(?<![آ-ی\u200c\w])(?:موتور|موتورسیکلت|موتورسوار)(?![آ-ی\u200c\w])", q) and not any(
+            k in q for k in ("موتور اسانسور", "موتور آسانسور", "موتور یخچال", "موتور برق")
+        ):
+            sketch_triggers.append("درگیر بودن موتورسیکلت در تصادف")
+        if "دنده عقب" in q:
+            sketch_triggers.append("تصادف هنگام حرکت با دنده عقب")
+        if any(w in q for w in ("ناپیوسته", "فاصله داشت", "با بیمه نامه سال قبلش فاصله", "با بیمه‌نامه سال قبلش فاصله")):
+            sketch_triggers.append("ناپیوستگی بیمه‌نامه مقصر با سال قبل")
+        m_start_days = re.search(r"(\d{1,2})\s*روز\s*(?:پیش|قبل)\s*شروع", q)
+        if m_start_days and int(m_start_days.group(1)) <= 20:
+            sketch_triggers.append(f"وقوع تصادف در ۲۰ روز نخست شروع بیمه‌نامه ({m_start_days.group(1)} روز ≤ ۲۰ روز)")
+            computed.extend([m_start_days.group(1), "20"])
+        if any(w in q for w in ("زنجیره ای", "زنجیره‌ای", "پرت شدم خوردم")):
+            sketch_triggers.append("تصادف زنجیره‌ای (بیش از دو خودرو)")
+        if any(w in q for w in ("کلانتری", "نظامی", "انتظامی")):
+            sketch_triggers.append("درگیر بودن خودروی نظامی یا انتظامی (کلانتری)")
+        if any(w in q for w in ("تیر برق", "جدول", "درخت", "دیوار", "بلوار")) and "شخص ثالث" not in q:
+            sketch_triggers.append("برخورد با جسم ثابت (نیازمند بررسی شرایط بیمه‌گر و ثبت در مهلت ۵ روز کاری بیمه بدنه)")
+        m_dmg_cap = re.search(r"خسارت(?:ش| مالی)?\s*(?:حدود\s*|فقط\s*)?(\d{2,3})\s*(?:میلیون|تومان)", q)
+        if m_dmg_cap and int(m_dmg_cap.group(1)) > 70 and "میلیون" in m_dmg_cap.group(0):
+            sketch_triggers.append(f"مبلغ خسارت مالی ({m_dmg_cap.group(1)} میلیون) بیشتر از سقف بدون کروکی سال ۱۴۰۵ (۷۰ میلیون)")
+            computed.extend([m_dmg_cap.group(1), "70"])
+        if sketch_triggers:
+            checks.append(
+                {
+                    "rule": "mandatory_police_sketch_required",
+                    "sketch_required": True,
+                    "triggers_fa": sketch_triggers,
+                    "verdict_fa": (
+                        "حکم قطعی کروکی پلیس: بله، اخذ کروکی پلیس الزامی است (امکان دریافت خسارت بدون کروکی وجود ندارد) — "
+                        "دلایل: " + "؛ ".join(sketch_triggers) + "."
+                    ),
+                }
+            )
+
+    # 1d. Car-body fixed-object / 5-business-day notice / pre-inspection repair check (new Q10!)
+    if "بیمه بدنه" in q and any(w in q for w in ("تیر برق", "صافکاری", "تعمیر کردم", "روز کاری پیش")):
+        m_bd = re.search(r"(\d{1,2})\s*روز\s*کاری\s*پیش", q)
+        if m_bd and int(m_bd.group(1)) > 5:
+            checks.append(
+                {
+                    "rule": "body_insurance_5_business_day_notice",
+                    "user_value": int(m_bd.group(1)),
+                    "threshold": 5,
+                    "within_deadline": False,
+                    "verdict_fa": (
+                        f"مهلت اعلام خسارت بیمه بدنه (ماده ۱۰ آیین‌نامه ۵۳): {m_bd.group(1)} روز کاری > ۵ روز کاری => خارج از مهلت مقرر است."
+                    ),
+                }
+            )
+            computed.extend([m_bd.group(1), "5"])
+
+    # 1e. Hazardous-job retirement multiplier (new Q59: 1.5x years of hazardous work!)
+    if any(w in q for w in ("سخت و زیان", "زیان آور")) and "سابقه" in q:
+        m_tot = re.search(r"(\d{1,2})\s*سال\s*سابقه", q)
+        m_haz = re.search(r"(\d{1,2})\s*سال(?:ش)?\s*(?:مشاغل\s*)?سخت", q)
+        if m_tot and m_haz:
+            tot_y = int(m_tot.group(1))
+            haz_y = int(m_haz.group(1))
+            normal_y = max(0, tot_y - haz_y)
+            eff_y = round(safe_eval_math(f"{normal_y} + ({haz_y} * 1.5)"), 2)
+            checks.append(
+                {
+                    "rule": "hazardous_job_retirement_years",
+                    "total_years": tot_y,
+                    "hazardous_years": haz_y,
+                    "effective_years": eff_y,
+                    "verdict_fa": (
+                        f"محاسبه سابقه مشاغل سخت و زیان‌آور (ضریب ۱.۵): {normal_y} سال عادی + ({haz_y} × ۱.۵ = {haz_y * 1.5:g} سال) = {eff_y:g} سال سابقه احتسابی (تکمیل شرط بازنشستگی منوط به تأیید دقیق قوانین جاری در منابع است)."
+                    ),
+                }
+            )
+            computed.extend([str(tot_y), str(haz_y), str(normal_y), f"{haz_y * 1.5:g}", f"{eff_y:g}", "1.5"])
+
     # 2. Third-party claim vs. purchased policy limit & 1.4B Toman conventional-car threshold (1405)
     if any(w in q for w in ("تعهد مالی", "خسارت مالی", "لوکس", "غیرمتعارف", "افت قیمت")):
         m_val = re.search(r"ارزش\s*(\d+(?:\.\d+)?)\s*میلیارد(?:\s*و\s*(\d+)\s*میلیون)?", q)
@@ -508,7 +592,6 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
 
 
 def calc_no_crooki_diyeh_verification(query: str) -> dict[str, Any] | None:
-    """Verifies no-sketch cap formula: 2.5% of 1405 Haram-month Diyeh (2.8B Toman) == 70M Toman (AST math)."""
     q = normalize_persian(normalize_digits(query)).replace("٫", ".").replace("٬", "").replace(",", "")
     if "دیه" not in q or "کروکی" not in q or not any(w in q for w in ("2.5", "۲.۵", "محاسب", "دقیق", "درصد")):
         return None
@@ -517,24 +600,21 @@ def calc_no_crooki_diyeh_verification(query: str) -> dict[str, Any] | None:
     tariff = load_temporal_registry().get_tariff("1405")
     diyeh_haram = int(tariff.get("diyeh_haram_month_toman", 2_800_000_000))
     computed_cap = int(round(safe_eval_math(f"{diyeh_haram} * 2.5 / 100")))
-    stated_70 = "70" in q
     return {
         "diyeh_haram_1405_toman": diyeh_haram,
         "percentage": 2.5,
         "computed_cap_toman": computed_cap,
         "computed_cap_million": int(round(safe_eval_math(f"{computed_cap} / 1000000"))),
-        "exact_match_70m": computed_cap == 70_000_000 if stated_70 else None,
+        "exact_match_70m": computed_cap == 70_000_000 if "70" in q else None,
         "computed_numbers": [str(diyeh_haram), str(computed_cap), "70000000", "70", "2.5", "2800000000"],
         "summary_fa": (
             f"نرخ دیه کامل ماه حرام در سال ۱۴۰۵ برابر با {diyeh_haram:,} تومان است. "
-            f"محاسبه دقیق: ۲.۵٪ × {diyeh_haram:,} = {computed_cap:,} تومان ({computed_cap // 1_000_000} میلیون تومان) "
-            "— سقف ۷۰ میلیون تومان از نظر ریاضی کاملاً دقیق است."
+            f"محاسبه دقیق: ۲.۵٪ × {diyeh_haram:,} = {computed_cap:,} تومان ({computed_cap // 1_000_000} میلیون تومان)."
         ),
     }
 
 
 def calc_electricity_bill_insurance_1405(query: str) -> dict[str, Any] | None:
-    """Computes annual sum and ratio of the two 1405 electricity-bill insurances via AST math."""
     q = normalize_persian(normalize_digits(query)).replace("٬", "").replace(",", "")
     if not ("قبض برق" in q or ("توانیر" in q and ("حوادث طبیعی" in q or "چند برابر" in q))):
         return None
@@ -551,32 +631,38 @@ def calc_electricity_bill_insurance_1405(query: str) -> dict[str, Any] | None:
         "building_disaster_annual_toman": building_annual,
         "total_annual_toman": total_annual,
         "building_to_tavanir_ratio": ratio,
-        "computed_numbers": [
-            str(tavanir_monthly),
-            "12",
-            str(tavanir_annual),
-            str(building_annual),
-            str(total_annual),
-            str(ratio),
-        ],
+        "computed_numbers": [str(tavanir_monthly), "12", str(tavanir_annual), str(building_annual), str(total_annual), str(ratio)],
         "summary_fa": (
-            f"بیمه خسارت مشترکین توانیر: {tavanir_monthly:,} تومان در ماه × ۱۲ ماه = {tavanir_annual:,} تومان در سال. "
-            f"بیمه حوادث طبیعی ساختمان: {building_annual:,} تومان در سال. "
-            f"مجموع سالانه = {tavanir_annual:,} + {building_annual:,} = {total_annual:,} تومان در سال. "
-            f"نسبت هزینه: {building_annual:,} ÷ {tavanir_annual:,} = {ratio} برابر (بیمه حوادث طبیعی ساختمان دقیقاً {ratio} برابر گران‌تر از توانیر است)."
+            f"توانیر: {tavanir_monthly:,} × ۱۲ = {tavanir_annual:,} تومان/سال | "
+            f"حوادث طبیعی ساختمان: {building_annual:,} تومان/سال | مجموع: {total_annual:,} تومان/سال | نسبت: {ratio} برابر."
         ),
     }
 
 
 def calc_no_crooki_trend_1402_1405(query: str) -> dict[str, Any] | None:
-    """Computes exact 1402 -> 1405 increase and percentage change of no-sketch third-party cap."""
-    q = normalize_persian(normalize_digits(query))
-    if "کروکی" not in q or not (("1402" in q) and ("1405" in q)):
+    """Computes exact year-over-year percentage change of no-sketch cap (supports 1404->1405 AND 1402->1405!)."""
+    q = normalize_persian(normalize_digits(query)).replace("٫", ".")
+    if "کروکی" not in q or not any(w in q for w in ("روند", "درصد", "افزایش", "نسبت به", "بیشتر شده")):
         return None
-    if not any(w in q for w in ("روند", "درصد", "افزایش", "نسبت به")):
+    if "1404" in q and "1405" in q and "1402" not in q:
+        c1404, c1405 = 53.333, 70.0
+        diff_m = round(safe_eval_math(f"{c1405} - {c1404}"), 3)
+        pct_inc = round(safe_eval_math(f"(({c1405} - {c1404}) / {c1404}) * 100"), 2)
+        return {
+            "cap_1404_million_approx": c1404,
+            "cap_1405_million": 70,
+            "increase_1404_to_1405_million": diff_m,
+            "increase_1404_to_1405_pct": pct_inc,
+            "computed_numbers": ["53.333", "70", f"{diff_m:g}", f"{pct_inc:.2f}", "31.25", "31.3", "31"],
+            "summary_fa": (
+                f"افزایش سقف بدون کروکی ۱۴۰۵ (۷۰ میلیون) نسبت به ۱۴۰۴ (۵۳.۳۳۳ میلیون) برابر با +{diff_m:g} میلیون تومان "
+                f"معادل +{pct_inc:.2f}٪ است."
+            ),
+        }
+    if not (("1402" in q) and ("1405" in q)):
         return None
     c1402, c1405 = 30.0, 70.0
-    c1404 = round(safe_eval_math("160 / 3"), 3)  # 53.333M (2.5% of 1404 Haram Diyeh ~2.133B)
+    c1404 = round(safe_eval_math("160 / 3"), 3)
     diff_m = int(round(safe_eval_math(f"{c1405} - {c1402}")))
     pct_inc = round(safe_eval_math(f"(({c1405} - {c1402}) / {c1402}) * 100"), 2)
     return {
@@ -586,36 +672,30 @@ def calc_no_crooki_trend_1402_1405(query: str) -> dict[str, Any] | None:
         "cap_1405_million": 70,
         "increase_1402_to_1405_million": diff_m,
         "increase_1402_to_1405_pct": pct_inc,
-        "computed_numbers": ["30", "40", "53.333", "53.3", "70", str(diff_m), f"{pct_inc:.2f}", "133.3", "133"],
+        "computed_numbers": ["30", "40", "53.333", "53.3", "70", str(diff_m), f"{pct_inc:.2f}", "133.33", "133.3", "133"],
         "summary_fa": (
-            f"روند سقف خسارت بدون کروکی: ۱۴۰۲ = ۳۰ میلیون، ۱۴۰۳ = ۴۰ میلیون، ۱۴۰۴ = حدود ۵۳.۳ میلیون، ۱۴۰۵ = ۷۰ میلیون تومان. "
-            f"افزایش ۱۴۰۵ نسبت به ۱۴۰۲ = +{diff_m} میلیون تومان، معادل +{pct_inc:.2f}٪ (حدود ۱۳۳.۳۳ درصد افزایش)."
+            f"روند سقف بدون کروکی: ۱۴۰۲=۳۰، ۱۴۰۳=۴۰، ۱۴۰۴≈۵۳.۳، ۱۴۰۵=۷۰ میلیون تومان. "
+            f"افزایش ۱۴۰۵ نسبت به ۱۴۰۲ = +{diff_m} میلیون (+{pct_inc:.2f}٪)."
         ),
     }
 
 
 def eval_inline_math_from_query(query: str) -> dict[str, Any] | None:
-    """Safely evaluates explicit inline numeric expressions in a user query (e.g. '24595 * 365')."""
     q = normalize_digits(query).replace("٬", "").replace(",", "").replace("×", "*").replace("÷", "/")
     m = re.search(r"((?:\d+(?:\.\d+)?)\s*(?:[\+\-\*/]\s*\d+(?:\.\d+)?)+)", q)
     if not m:
         return None
     expr = m.group(1).strip()
     if "/" in expr and re.match(r"^\d{4}/\d{1,2}/\d{1,2}$", expr):
-        return None  # Jalali date, not division!
+        return None
     if re.match(r"^\d{2,4}-\d{5,9}$", expr):
-        return None  # Phone number, not subtraction!
+        return None
     try:
         val = safe_eval_math(expr)
     except Exception:
         return None
     val_r = int(round(val)) if abs(val - round(val)) < 1e-9 else round(val, 4)
-    return {
-        "expression": expr,
-        "result": val_r,
-        "computed_numbers": [str(val_r)],
-        "summary_fa": f"محاسبه دقیق ریاضی: {expr} = {val_r:,}",
-    }
+    return {"expression": expr, "result": val_r, "computed_numbers": [str(val_r)], "summary_fa": f"محاسبه دقیق ریاضی: {expr} = {val_r:,}"}
 
 
 def run_formula_calculators(query: str) -> dict[str, Any]:

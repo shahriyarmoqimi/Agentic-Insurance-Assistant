@@ -47,7 +47,6 @@ class TaxonomyConfig:
         text_n = normalize_persian(text, expand_colloquial=True).lower()
         title_n = normalize_persian(fallback_title, expand_colloquial=True).lower()
 
-        # Mask non-vehicle compound nouns BEFORE counting vehicles or keywords (fixes Q10 'ماشین لباسشویی' & Q26 'موتور آسانسور')!
         _non_vehicle_compounds = (
             r"ماشین\s*(?:لباسشویی|لباس\s*شویی|ظرفشویی|ظرف\s*شویی|حساب|اصلاح|خیاطی|چمن\s*زنی|نان\s*وایی|تحریر)",
             r"موتور\s*(?:آسانسور|اسانسور|یخچال|برق|آب|اب|کولر|پمپ|لباسشویی|ظرفشویی|جستجو|خانه|ژنراتور)",
@@ -56,32 +55,21 @@ class TaxonomyConfig:
         for pat in _non_vehicle_compounds:
             text_masked = re.sub(pat, " [وسیله_برقی] ", text_masked)
 
-        # Exclude simile comparisons ("مثل ماشین صفر") when counting primary vehicle mentions
         text_no_simile = re.sub(
             r"(?:مثل|مانند|شبیه)\s+(?:یک\s+)?(?:ماشین|خودرو|سواری|موتور(?:سیکلت|\s+سیکلت)?)",
             " ",
             text_masked,
         )
 
-        # Detect when a car driver hits/interacts with a motorcycle as the *other* party (e.g., Q08 "من با ماشینم ... با موتور")
         car_is_subject = bool(
             re.search(r"(?:من\s+با\s+(?:ماشین|خودرو)|با\s+(?:ماشین|خودرو)(?:م|ام)?\s+[^.؟]{0,45}\s+با\s+موتور|ماشین(?:م|ام)?\s+[^.؟]{0,35}موتورسوار)", text_no_simile)
         )
 
-        car_markers = ("پراید", "پژو", "سمند", "تیبا", "دنا", "ماشین", "خودرو", "سواری", "کامیون", "وانت", "پیکان", "سپند", "تاکسی")
+        car_markers = ("پراید", "پژو", "سمند", "تیبا", "دنا", "ماشین", "خودرو", "سواری", "کامیون", "وانت", "بارکش", "پیکان", "سپند", "تاکسی")
         moto_count = sum(len(re.findall(m, text_no_simile)) for m in ("موتورسیکلت", "موتور", "متور", "هوندا"))
         car_count = sum(len(re.findall(re.escape(cm), text_no_simile)) for cm in car_markers)
 
-        # Priority tie-breaking handles multi-mention insurance queries cleanly
-        priority = (
-            "fire",
-            "motorcycle",
-            "health",
-            "social_security",
-            "travel",
-            "car_body",
-            "car_thirdparty",
-        )
+        priority = ("fire", "motorcycle", "health", "social_security", "travel", "car_body", "car_thirdparty")
         scores: dict[str, float] = {}
         explicit_product_bonus: dict[str, tuple[str, ...]] = {
             "motorcycle": ("موتور", "متور", "موتورسیکلت", "موتور سیکلت", "موتور برقی", "هوندا کلیک", "هوندا", "گواهینامه موتور"),
@@ -89,7 +77,7 @@ class TaxonomyConfig:
             "health": ("بیمه تکمیلی", "درمان تکمیلی"),
             "travel": ("بیمه مسافرتی",),
             "fire": ("بیمه آتش سوزی", "آتش سوزی", "توانیر", "اداره برق", "قبض برق", "نوسان برق", "قطعی برق", "لوازم خانگی", "حوادث طبیعی ساختمان"),
-            "social_security": ("تامین اجتماعی", "خویش فرما", "مشاغل آزاد"),
+            "social_security": ("تامین اجتماعی", "خویش فرما", "مشاغل آزاد", "سخت و زیان"),
             "car_thirdparty": ("بیمه شخص ثالث", "شخص ثالث", "بیمه ثالث"),
         }
         for dom in priority:
@@ -106,12 +94,14 @@ class TaxonomyConfig:
                 hay = text_n if dom == "fire" else text_masked
                 if k not in hay:
                     continue
-                # Avoid double-counting substrings already covered by a longer matched keyword (e.g. "ثالث" inside "شخص ثالث")
                 if any(k in prev for prev in matched_q):
                     continue
                 if dom == "car_thirdparty" and k in ("ماشین", "خودرو", "سواری") and k not in text_no_simile:
                     continue
                 if dom == "motorcycle" and k in ("موتور", "متور", "موتورسیکلت") and k not in text_no_simile:
+                    continue
+                # Avoid 'کروکی' inside 'فوت' or similar short substrings
+                if len(k) <= 4 and not re.search(rf"(?<![\u0600-\u06FF\u200c\w]){re.escape(k)}(?![\u0600-\u06FF\u200c\w])", hay):
                     continue
                 matched_q.append(k)
                 q_hits += 1.5 if len(k.split()) >= 2 else 1.0
@@ -131,14 +121,12 @@ class TaxonomyConfig:
                 normalize_persian(p, expand_colloquial=True).lower() in bonus_hay
                 for p in explicit_product_bonus.get(dom, ())
             )
-            # Depreciation ("افت قیمت") after a collision is a third-party claim issue when "بیمه بدنه" isn't named (fixes Q54!)
             if dom == "car_body" and "بیمه بدنه" not in text_masked and "بازدید" not in text_masked:
                 q_hits *= 0.25
             if dom == "motorcycle" and car_is_subject:
                 has_bonus_kw = False
                 q_hits *= 0.25
             if dom == "car_thirdparty" and has_bonus_kw and moto_count > 0 and car_count <= moto_count and not car_is_subject:
-                # Motorcycles also carry third-party insurance; don't let "شخص ثالث" steal a motorcycle query!
                 has_bonus_kw = False
             if dom == "car_thirdparty" and "بیمه بدنه" in text_masked and "شخص ثالث" not in text_masked and not any(w in text_masked for w in ("کروکی", "تصادف")):
                 bonus_val = 2.0

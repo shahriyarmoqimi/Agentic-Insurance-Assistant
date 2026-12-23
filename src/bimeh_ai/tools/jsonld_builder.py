@@ -47,8 +47,10 @@ def smart_plain_summary(text: str, *, max_chars: int = 680) -> str:
 
 
 def repair_faq_question(question: str, *, fallback_query: str = "") -> str:
-    """Deterministically repairs FAQ question phrasing without wasting an LLM retry."""
-    q = strip_markdown_to_plain_text(question or "").replace(".", "").strip(" ،؛:-–—")
+    """Deterministically repairs FAQ question phrasing while preserving decimal dots (e.g. '۲.۵ درصد', never '۲۵ درصد')."""
+    q = strip_markdown_to_plain_text(question or "")
+    # Remove sentence-ending/trailing dots WITHOUT destroying decimal numbers like 2.5 or ۲.۵!
+    q = re.sub(r"(?<!\d)\.|\.(?!\d)", "", q).strip(" ،؛:-–—")
     # Strip greetings
     q = re.sub(r"^(?:باسلام|سلام|درود|وقت\s*بخیر|وقتتون\s*بخیر)[!،.\s]*", "", q).strip()
     if not q or len(q) < 8 or _PROMPT_PLACEHOLDER_RE.search(q):

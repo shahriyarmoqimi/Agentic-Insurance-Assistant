@@ -120,7 +120,6 @@ def normalize_persian(text: str, *, expand_colloquial: bool = False) -> str:
     if expand_colloquial:
         for src, dst in COLLOQUIAL_REPLACEMENTS:
             if src == "ماشین":
-                # Do NOT turn "ماشین لباسشویی/ظرفشویی/حساب" into "خودرو"!
                 s = re.sub(
                     r"(?<!\w)ماشین(?!\s*(?:لباسشویی|لباس\s*شویی|ظرفشویی|ظرف\s*شویی|حساب|اصلاح|خیاطی|چمن|نان|تحریر))(?=$|[\s،,.؛:؟!])",
                     dst,
@@ -137,6 +136,22 @@ def normalize_persian(text: str, *, expand_colloquial: bool = False) -> str:
     return s
 
 
+def has_persian_term(text: str, term: str) -> bool:
+    """Whole-word Persian boundary check (prevents 'فوت' in 'فوتبال', 'دیه' in 'هدیه', 'خون' in 'خونه', 'بینی' in 'می‌بینی')."""
+    if not text or not term:
+        return False
+    t_norm = normalize_persian(text).lower()
+    w_norm = normalize_persian(term).lower()
+    if not w_norm:
+        return False
+    pat = rf"(?<![\u0600-\u06FF\u200c\w]){re.escape(w_norm)}(?![\u0600-\u06FF\u200c\w])"
+    return bool(re.search(pat, t_norm))
+
+
+def has_any_persian_term(text: str, terms: tuple[str, ...] | list[str]) -> bool:
+    return any(has_persian_term(text, t) for t in terms)
+
+
 def strip_greetings(text: str) -> str:
     s = text.strip()
     s = re.sub(
@@ -149,7 +164,6 @@ def strip_greetings(text: str) -> str:
 
 def tokenize_persian(text: str) -> list[str]:
     norm = normalize_persian(text, expand_colloquial=True).lower()
-    # Strip Arabic/Persian punctuation (، U+060C, ؛ U+061B, ؟ U+061F, «», etc.) so tokens never glue to punctuation!
     raw_tokens = [
         t.strip("،؛؟!.,:;()[]{}«»\"'-–—")
         for t in re.findall(r"[\w\u0600-\u06FF]+", norm)
