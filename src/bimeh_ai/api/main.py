@@ -226,9 +226,18 @@ def _known_model_catalog() -> list[dict[str, Any]]:
             "vision": False,
         },
         {
-            "id": settings.ollama_vision_model,
-            "label_fa": "Qwen 2.5-VL (7B)",
+            "id": "gemma4:12b-it-qat",
+            "label_fa": "Gemma 4 (12B QAT)",
             "badge_fa": "بینایی صدور-یار",
+            "score_100": 100.0,
+            "p50_sec": 10.6,
+            "vram_note": "6.7 GB • 1%/99% CPU/GPU",
+            "vision": True,
+        },
+        {
+            "id": "qwen2.5vl:7b",
+            "label_fa": "Qwen 2.5-VL (7B)",
+            "badge_fa": "بینایی جایگزین",
             "score_100": 100.0,
             "p50_sec": 3.4,
             "vram_note": "5.3 GB • 100% GPU",
@@ -382,7 +391,7 @@ app.add_middleware(
     allow_origins=settings.cors_origin_list(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Demo-Key"],
+    allow_headers=["Content-Type", "X-Demo-Key", "skip_zrok_interstitial"],
 )
 
 
@@ -396,7 +405,7 @@ async def private_network_and_security_headers(request: Request, call_next):
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Vary"] = "Origin"
         resp.headers["Access-Control-Allow-Methods"] = "GET,POST,OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Demo-Key"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Demo-Key, skip_zrok_interstitial"
         resp.headers["Access-Control-Allow-Private-Network"] = "true"
         return resp
     response = await call_next(request)
@@ -459,7 +468,12 @@ def health(request: Request):
         installed_models,
         [settings.ollama_vision_model, "gemma4:12b-it-qat", "qwen2.5vl:7b", "qwen3.5:4b", settings.ollama_benchmark_model],
     )
-    chat_models = [m for m in available_models if not (m["id"] == "qwen2.5vl:7b" and len(available_models) > 1)]
+    dedicated_vlm_ids = {
+        _normalize_model_tag(settings.ollama_vision_model),
+        "gemma4:12b-it-qat",
+        "qwen2.5vl:7b",
+    }
+    chat_models = [m for m in available_models if _normalize_model_tag(m["id"]) not in dedicated_vlm_ids]
 
     return {
         "status": "ok",

@@ -49,7 +49,49 @@ def test_model_picker_prefers_installed_laptop_models():
     installed = ["qwen3.5-9b:latest", "gemma4:12b-it-qat", "qwen2.5vl:7b"]
     assert is_vision_model_name("gemma4:12b-it-qat") is True
     assert pick_best_chat_model(installed, ["qwen3.5-9b", "qwen3.5:4b"]) == "qwen3.5-9b"
+    assert pick_best_chat_model(["gemma4:12b-it-qat", "llama3:8b"], ["qwen3.5-9b"]) == "llama3:8b"
     assert pick_best_vision_model(installed, ["gemma4:12b-it-qat", "qwen2.5vl:7b"]) == "gemma4:12b-it-qat"
+
+    available = api_main._build_available_models(installed, {})
+    by_id = {m["id"]: m for m in available}
+    assert by_id["gemma4:12b-it-qat"]["label_fa"] == "Gemma 4 (12B QAT)"
+    assert by_id["qwen2.5vl:7b"]["label_fa"] == "Qwen 2.5-VL (7B)"
+
+
+def test_legacy_inspect_vlm_sends_think_false_and_retries(monkeypatch, tmp_path):
+    from bimeh_ai.tools import sodour_yar as legacy_sy
+
+    img = tmp_path / "card.png"
+    img.write_bytes(_dummy_jpeg_bytes())
+
+    seen: list[dict] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict, text: str = ""):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = text
+
+        def json(self):
+            return self._payload
+
+    def _fake_post(_url: str, json: dict, timeout: int):  # noqa: A002
+        seen.append(dict(json))
+        if "think" in json:
+            return _FakeResp(400, {"error": "does not support thinking"}, "does not support thinking")
+        return _FakeResp(200, {"message": {"content": '{"plate":"12ب345-66","production_year_jalali":"1401"}'}})
+
+    monkeypatch.setattr(settings, "ollama_vlm_think", False)
+    monkeypatch.setattr(legacy_sy, "fetch_ollama_tags_sync", lambda *_a, **_k: (True, ["gemma4:12b-it-qat"], {}))
+    monkeypatch.setattr(legacy_sy, "ensure_model_ready", lambda *_a, **_k: None)
+    monkeypatch.setattr(legacy_sy.requests, "post", _fake_post)
+
+    verdict = legacy_sy.extract_card_with_ollama_vlm(img, case_id="t1")
+    assert verdict.model_used == "gemma4:12b-it-qat"
+    assert len(seen) == 2
+    assert seen[0]["think"] is False
+    assert seen[0]["options"]["num_ctx"] == 2048
+    assert "think" not in seen[1]
 
 
 def test_preprocessor_downscales_rgba_and_pair():

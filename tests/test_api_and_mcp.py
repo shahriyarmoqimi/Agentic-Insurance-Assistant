@@ -135,3 +135,40 @@ def test_public_tunnel_cors_auth_ratelimit_and_guards(monkeypatch):
         assert lim.check("203.0.113.1")[0] is True
         assert lim.check("203.0.113.1")[0] is False
         assert lim.check("203.0.113.2")[0] is True
+
+
+def test_render_origin_cors_and_trailing_slash_normalization():
+    from bimeh_ai.config import Settings
+
+    render_origin = "https://agentic-insurance-assistant.onrender.com"
+    normalized = Settings(allowed_origins=f" {render_origin}/ , https://kia8506.github.io/ ").cors_origin_list()
+    assert normalized == [render_origin, "https://kia8506.github.io"]
+
+    with TestClient(app) as client:
+        pre = client.options(
+            "/api/v1/health",
+            headers={
+                "Origin": render_origin,
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "X-Demo-Key, skip_zrok_interstitial",
+            },
+        )
+        assert pre.status_code == 200
+        assert pre.headers.get("access-control-allow-origin") == render_origin
+        assert "skip_zrok_interstitial" in (pre.headers.get("access-control-allow-headers") or "").lower()
+
+        pna = client.options(
+            "/api/v1/sodour-yar/audit",
+            headers={
+                "Origin": render_origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "X-Demo-Key, skip_zrok_interstitial",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert pna.status_code == 204
+        assert "skip_zrok_interstitial" in (pna.headers.get("access-control-allow-headers") or "").lower()
+
+        resp = client.get("/api/v1/health", headers={"Origin": render_origin})
+        assert resp.status_code == 200
+        assert resp.headers.get("access-control-allow-origin") == render_origin

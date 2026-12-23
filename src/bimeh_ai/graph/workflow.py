@@ -500,10 +500,13 @@ def _call_ollama_draft(
             },
             "messages": call_msgs,
         }
-        if "qwen" in model.lower():
+        if "qwen" in model.lower() or "gemma4" in model.lower():
             payload["think"] = False
         try:
             resp = requests.post(f"{host.rstrip('/')}/api/chat", json=payload, timeout=settings.ollama_timeout_sec)
+            if resp.status_code == 400 and "think" in payload and "think" in resp.text.lower():
+                payload.pop("think")
+                resp = requests.post(f"{host.rstrip('/')}/api/chat", json=payload, timeout=settings.ollama_timeout_sec)
             if resp.status_code != 200:
                 last_err = RuntimeError(f"Ollama HTTP {resp.status_code}: {resp.text[:220]}")
                 # On CUDA runner crash (HTTP 500), force-unload and retry cleanly at safer ctx

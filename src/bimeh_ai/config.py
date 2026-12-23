@@ -60,7 +60,11 @@ class Settings(BaseSettings):
     api_host: str = Field(default="127.0.0.1")
     api_port: int = Field(default=8000)
     allowed_origins: str = Field(
-        default="http://localhost:5173,http://127.0.0.1:5173,https://shahriyarmoqimi.github.io,https://kia8506.github.io"
+        default=(
+            "http://localhost:5173,http://127.0.0.1:5173,"
+            "https://shahriyarmoqimi.github.io,https://kia8506.github.io,"
+            "https://agentic-insurance-assistant.onrender.com"
+        )
     )
     gpu_label: str = Field(default="NVIDIA GeForce RTX 5060 Laptop GPU (8 GB VRAM)")
     demo_access_key: str = Field(default="")
@@ -91,7 +95,7 @@ class Settings(BaseSettings):
         return date.today().isoformat()
 
     def cors_origin_list(self) -> list[str]:
-        return [o.strip() for o in self.allowed_origins.split(",") if o.strip()]
+        return [o.strip().rstrip("/") for o in self.allowed_origins.split(",") if o.strip().rstrip("/")]
 
 
 settings = Settings()
