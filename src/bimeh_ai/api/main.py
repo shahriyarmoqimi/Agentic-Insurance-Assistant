@@ -391,7 +391,7 @@ app.add_middleware(
     allow_origins=settings.cors_origin_list(),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Demo-Key"],
+    allow_headers=["Content-Type", "X-Demo-Key", "skip_zrok_interstitial"],
 )
 
 
@@ -405,7 +405,7 @@ async def private_network_and_security_headers(request: Request, call_next):
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Vary"] = "Origin"
         resp.headers["Access-Control-Allow-Methods"] = "GET,POST,OPTIONS"
-        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Demo-Key"
+        resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Demo-Key, skip_zrok_interstitial"
         resp.headers["Access-Control-Allow-Private-Network"] = "true"
         return resp
     response = await call_next(request)
