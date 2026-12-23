@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from bimeh_ai.core.jalali import jalali_days_between
+from bimeh_ai.core.jalali import format_jalali_fa, jalali_days_between
 from bimeh_ai.core.persian import format_toman_fa, to_persian_digits
 from bimeh_ai.retrieval.temporal_registry import load_temporal_registry
 
@@ -132,35 +132,41 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
     )
     compliant_alt = ""
     if amnesty_state == "active" and amnesty_eligible:
-        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "۱۴۰۵/۰۹/۳۰"
+        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "1405/09/30"
+        end_txt = f"{format_jalali_fa(end_j)} ({to_persian_digits(end_j)})"
         if days_rem == 0:
-            window_note = f"امروز آخرین روز مهلت است و طرح تا پایان روز {to_persian_digits(end_j)} همچنان فعال است و منقضی نشده"
+            window_note = f"امروز آخرین روز مهلت است و طرح تا پایان روز {end_txt} همچنان فعال است و منقضی نشده"
         else:
-            window_note = f"{to_persian_digits(days_rem)} روز مانده تا پایان مهلت {to_persian_digits(end_j)}"
+            window_note = f"{to_persian_digits(days_rem)} روز مانده تا پایان مهلت {end_txt}"
         amnesty_line = (
             f"با فعال بودن طرح بخشودگی آذر ۱۴۰۵ ({window_note})، "
             f"در صورت خرید بیمه‌نامه یک‌ساله مبلغ {format_toman_fa(discount)} جریمه به‌صورت کامل (۱۰۰٪) بخشیده شده و مبلغ قابل پرداخت جریمه صفر تومان است."
         )
     elif amnesty_state == "active" and not amnesty_eligible and effective_short_term:
-        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "۱۴۰۵/۰۹/۳۰"
+        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "1405/09/30"
+        end_txt = f"{format_jalali_fa(end_j)} ({to_persian_digits(end_j)})"
         final_txt = " (امروز آخرین روز مهلت تا پایان شب است)" if days_rem == 0 else ""
         compliant_alt = (
-            f"راهکار به‌صرفه: اگر به‌جای بیمه‌نامه {to_persian_digits(inp.policy_term_months)} ماهه، یک بیمه‌نامه یک‌ساله (نقدی یا اقساطی) تا پایان مهلت بخشودگی ({to_persian_digits(end_j)}) خریداری کنید، "
+            f"راهکار به‌صرفه: اگر به‌جای بیمه‌نامه {to_persian_digits(inp.policy_term_months)} ماهه، یک بیمه‌نامه یک‌ساله (نقدی یا اقساطی) تا پایان مهلت بخشودگی ({end_txt}) خریداری کنید، "
             f"تمام {format_toman_fa(base_penalty)} جریمه دیرکرد بخشیده شده و مبلغ قابل پرداخت جریمه صفر تومان می‌شود."
         )
         amnesty_line = (
-            f"طرح بخشودگی در تاریخ {inp.reference_jalali} فعال است{final_txt}، اما صرفاً مشمول خرید بیمه‌نامه یک‌ساله (نقد یا اقساط) می‌شود؛ "
+            f"طرح بخشودگی در تاریخ {format_jalali_fa(inp.reference_jalali)} فعال است{final_txt}، اما صرفاً مشمول خرید بیمه‌نامه یک‌ساله (نقد یا اقساط) می‌شود؛ "
             f"برای بیمه‌نامه کوتاه‌مدت ({to_persian_digits(inp.policy_term_months)} ماهه) بخشودگی اعمال نمی‌شود و جریمه قابل پرداخت "
             f"{format_toman_fa(payable)} است. {compliant_alt}"
         )
     elif amnesty_state == "expired":
+        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "1405/09/30"
+        end_txt = f"{format_jalali_fa(end_j)} ({to_persian_digits(end_j)})"
         amnesty_line = (
-            "مهلت طرح بخشودگی آذر ۱۴۰۵ در تاریخ ۱۴۰۵/۰۹/۳۰ به پایان رسیده است؛ بنابراین جریمه دیرکرد قابل پرداخت "
+            f"مهلت طرح بخشودگی آذر ۱۴۰۵ در تاریخ {end_txt} به پایان رسیده است؛ بنابراین جریمه دیرکرد قابل پرداخت "
             f"{format_toman_fa(payable)} خواهد بود (مگر اعلام طرح تمدید جدید)."
         )
     elif amnesty_state == "upcoming":
+        start_j = amnesty.valid_from_jalali
+        start_txt = f"{format_jalali_fa(start_j)} ({to_persian_digits(start_j)})"
         amnesty_line = (
-            f"طرح بخشودگی آتی از {amnesty.valid_from_jalali} آغاز می‌شود؛ در تاریخ مبنا جریمه پایه {format_toman_fa(payable)} است."
+            f"طرح بخشودگی آتی از {start_txt} آغاز می‌شود؛ در تاریخ مبنا جریمه پایه {format_toman_fa(payable)} است."
         )
     else:
         amnesty_line = f"جریمه دیرکرد قابل پرداخت برابر با {format_toman_fa(payable)} است."

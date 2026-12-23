@@ -37,9 +37,10 @@ def smart_plain_summary(text: str, *, max_chars: int = 680) -> str:
     plain = strip_markdown_to_plain_text(text)
     if len(plain) <= max_chars:
         return plain
-    # Prefer cutting cleanly at a complete sentence boundary inside max_chars
+    # Prefer cutting cleanly at a complete sentence boundary inside max_chars (NEVER split decimal numbers like ۵۳.۳۳۳!)
     window = plain[:max_chars]
-    best = max(window.rfind("."), window.rfind("؟"), window.rfind("!"), window.rfind("؛"))
+    dec_dots = [m.start() for m in re.finditer(r"(?<![\d۰-۹])\.(?![\d۰-۹])|[؟!؛]", window)]
+    best = dec_dots[-1] if dec_dots else -1
     if best >= 120:
         return window[: best + 1].strip()
     cut = window.rsplit(" ", 1)[0].rstrip(" ،؛:.")
