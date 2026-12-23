@@ -150,10 +150,24 @@ def test_render_origin_cors_and_trailing_slash_normalization():
             headers={
                 "Origin": render_origin,
                 "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "X-Demo-Key, skip_zrok_interstitial",
             },
         )
         assert pre.status_code == 200
         assert pre.headers.get("access-control-allow-origin") == render_origin
+        assert "skip_zrok_interstitial" in (pre.headers.get("access-control-allow-headers") or "").lower()
+
+        pna = client.options(
+            "/api/v1/sodour-yar/audit",
+            headers={
+                "Origin": render_origin,
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "X-Demo-Key, skip_zrok_interstitial",
+                "Access-Control-Request-Private-Network": "true",
+            },
+        )
+        assert pna.status_code == 204
+        assert "skip_zrok_interstitial" in (pna.headers.get("access-control-allow-headers") or "").lower()
 
         resp = client.get("/api/v1/health", headers={"Origin": render_origin})
         assert resp.status_code == 200
