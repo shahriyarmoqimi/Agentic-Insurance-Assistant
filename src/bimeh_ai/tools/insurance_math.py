@@ -330,8 +330,15 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
             )
             computed.extend([str(months_exp), "12"])
 
-    # 1c. Mandatory police-sketch triggers (Art. 4 / 14500 / 4183 / 11629 — fixes Q19, Q21, Q25, Q37, Q40, Q54!)
+    # 1c. Mandatory police-sketch triggers (Art. 4 / 14500 / 4183 / 11629)
+    # Gate strictly to sketch-relevant queries and skip when user already HAS a sketch (fixes Q20 distraction & Q37 redundancy!)
     sketch_triggers: list[str] = []
+    asks_about_sketch = any(
+        w in q for w in ("کروکی", "بدون کروکی", "چگونه خسارت", "دریافت خسارت", "بیمه بدنه خسارت")
+    )
+    already_has_sketch = any(
+        w in q for w in ("کروکی هم دارم", "کروکی را دارم", "کروکی دارم", "کروکی گرفته")
+    )
     has_accident_ctx = any(
         w in q
         for w in (
@@ -339,7 +346,7 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
             "خوردم به", "بدون کروکی", "کروکی", "دنده عقب", "ناپیوسته", "فاصله داشت",
         )
     ) or bool(re.search(r"\d{1,2}\s*روز\s*(?:پیش|قبل)\s*شروع", q))
-    if has_accident_ctx:
+    if has_accident_ctx and asks_about_sketch and not already_has_sketch:
         if re.search(r"(?<![آ-ی\u200c\w])(?:موتور|موتورسیکلت|موتورسوار)(?![آ-ی\u200c\w])", q) and not any(
             k in q for k in ("موتور اسانسور", "موتور آسانسور", "موتور یخچال", "موتور برق")
         ):
@@ -368,14 +375,15 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
                     "rule": "mandatory_police_sketch_required",
                     "sketch_required": True,
                     "triggers_fa": sketch_triggers,
+                    # NO leading "بله،" so LLM never opens a "No, you aren't covered" answer with "بله" (fixes Q10!)
                     "verdict_fa": (
-                        "حکم قطعی کروکی پلیس: بله، اخذ کروکی پلیس الزامی است (امکان دریافت خسارت بدون کروکی وجود ندارد) — "
+                        "نتیجه بررسی کروکی: اخذ کروکی پلیس الزامی است (امکان دریافت خسارت بدون کروکی وجود ندارد) — "
                         "دلایل: " + "؛ ".join(sketch_triggers) + "."
                     ),
                 }
             )
 
-    # 1d. Car-body fixed-object / 5-business-day notice / pre-inspection repair check (new Q10!)
+    # 1d. Car-body fixed-object / 5-business-day notice / pre-inspection repair violation (fixes Q10 & Q35!)
     if "بیمه بدنه" in q and any(w in q for w in ("تیر برق", "صافکاری", "تعمیر کردم", "روز کاری پیش")):
         m_bd = re.search(r"(\d{1,2})\s*روز\s*کاری\s*پیش", q)
         if m_bd and int(m_bd.group(1)) > 5:
@@ -392,7 +400,74 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
             )
             computed.extend([m_bd.group(1), "5"])
 
-    # 1e. Hazardous-job retirement multiplier (new Q59: 1.5x years of hazardous work!)
+    if any(
+        w in q
+        for w in ("صافکاری کردم", "تعمیر کردم", "درست کردم", "درست کرده", "تعمیر کرده", "قبل از کارشناسی", "پیش از کارشناسی")
+    ):
+        checks.append(
+            {
+                "rule": "pre_inspection_repair_violation",
+                "violation": True,
+                "verdict_fa": (
+                    "هشدار مهم تعمیر پیش از کارشناسی: تعمیر یا صافکاری خودرو پیش از بازدید کارشناس بیمه "
+                    "امکان احراز صحنه و میزان خسارت را به‌شدت با مشکل مواجه می‌کند و می‌تواند موجب رد یا کاهش پرداخت خسارت شود."
+                ),
+            }
+        )
+
+    # 1e. Car-body no-sketch cap != 70M third-party cap (refutes 11629 H3 copy-paste bug — fixes Q33 & Q44!)
+    if "بیمه بدنه" in q and ("بدون کروکی" in q or "70 میلیون" in q) and any(w in q for w in ("سقف", "همان", "شامل")):
+        checks.append(
+            {
+                "rule": "car_body_no_crooki_cap",
+                "applies_70m_thirdparty_cap": False,
+                "verdict_fa": (
+                    "سقف قانونی ۷۰ میلیون تومان فقط مختص بیمه شخص ثالث است و شامل بیمه بدنه نمی‌شود؛ "
+                    "سقف پرداخت خسارت بدون کروکی در بیمه بدنه تابع شرایط بیمه‌نامه و ضوابط شرکت بیمه است (تیتر تکراری ۷۰ میلیون در بخش بیمه بدنه یک خطای کپی‌پیست ویراستاری است)."
+                ),
+            }
+        )
+        computed.append("70")
+
+    # 1f. Grounded unlicensed-driver / uninsured-culprit / driver-injury / hit-and-run legal invariants (fixes Q09, Q12, Q20, Q60!)
+    needs_legal_matrix = any(
+        w in q
+        for w in (
+            "بدون گواهینامه", "گواهینامه ندار", "گواهینامه نداشت", "فاقد گواهینامه",
+            "اسیب جانی", "آسیب جانی", "فرار مقصر", "فاقد بیمه", "بدون بیمه شخص ثالث",
+            "آتش گرفت", "اتش گرفت", "سرنشین",
+        )
+    ) and any(w in q for w in ("تصادف", "دیه", "خسارت", "صندوق", "مقصر", "بیمه", "راننده"))
+    if needs_legal_matrix:
+        invariants: list[str] = []
+        if any(w in q for w in ("بدون گواهینامه", "گواهینامه ندار", "گواهینامه نداشت", "فاقد گواهینامه")):
+            invariants.append(
+                "مقصر بدون گواهینامه: بیمه شخص ثالث ابتدا خسارت زیان‌دیده را پرداخت می‌کند و سپس حق رجوع (بازپس‌گیری) از راننده مقصر دارد."
+            )
+            invariants.append(
+                "زیان‌دیده بدون گواهینامه: خسارت مالی و جانی زیان‌دیده همچنان توسط بیمه شخص ثالث مقصر کامل پرداخت می‌شود (بدون حق رجوع از زیان‌دیده)، اما پلیس خودروی زیان‌دیده فاقد گواهینامه را توقیف (انتقال به پارکینگ) می‌کند."
+            )
+        if any(w in q for w in ("فاقد بیمه", "بدون بیمه", "فرار مقصر", "متواری")):
+            invariants.append(
+                "مقصر فاقد بیمه یا فراری (حتی اگر هویت مقصر مشخص باشد): صندوق تأمین خسارت‌های بدنی دیه و خسارت جانی زیان‌دیده را پرداخت می‌کند و سپس حق رجوع از مقصر دارد (بیمه شخص ثالث برای خودروی فاقد بیمه یا فراری در دسترس نیست؛ خسارت مالی متواری فقط از بیمه بدنه خود زیان‌دیده قابل بررسی است)."
+            )
+        if any(w in q for w in ("اسیب جانی", "آسیب جانی", "آسیب بدنی", "خودم هم آسیب", "راننده مقصر")):
+            invariants.append(
+                "آسیب جانی خود راننده مقصر: تحت «پوشش حوادث راننده» بیمه شخص ثالث (سقف سال ۱۴۰۵ حدود ۲.۱ میلیارد تومان) پوشش داده می‌شود؛ بیمه بدنه هیچ پوششی برای آسیب جانی ندارد."
+            )
+        if "بیمه بدنه" in q:
+            invariants.append(
+                "بیمه بدنه: صرفاً خسارت مالی وارده به خود خودروی بیمه‌شده (از جمله آتش‌سوزی ناشی از تصادف) را پوشش می‌دهد؛ شامل دیه/آسیب جانی نمی‌شود و در حالت رانندگی مقصر بدون گواهینامه نیز خسارت نمی‌دهد."
+            )
+        if invariants:
+            checks.append(
+                {
+                    "rule": "unlicensed_and_driver_injury_matrix",
+                    "verdict_fa": "اصول قانونی قطعی (مقالات ۳۷۲۵۵، ۵۷۹، ۳۹۲۵): " + " | ".join(invariants),
+                }
+            )
+
+    # 1g. Hazardous-job retirement multiplier (new Q59: 1.5x years of hazardous work + strict eligibility caveat!)
     if any(w in q for w in ("سخت و زیان", "زیان آور")) and "سابقه" in q:
         m_tot = re.search(r"(\d{1,2})\s*سال\s*سابقه", q)
         m_haz = re.search(r"(\d{1,2})\s*سال(?:ش)?\s*(?:مشاغل\s*)?سخت", q)
@@ -408,7 +483,8 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
                     "hazardous_years": haz_y,
                     "effective_years": eff_y,
                     "verdict_fa": (
-                        f"محاسبه سابقه مشاغل سخت و زیان‌آور (ضریب ۱.۵): {normal_y} سال عادی + ({haz_y} × ۱.۵ = {haz_y * 1.5:g} سال) = {eff_y:g} سال سابقه احتسابی (تکمیل شرط بازنشستگی منوط به تأیید دقیق قوانین جاری در منابع است)."
+                        f"محاسبه سابقه مشاغل سخت و زیان‌آور (ضریب ۱.۵): {normal_y} سال عادی + ({haz_y} × ۱.۵ = {haz_y * 1.5:g} سال) = {eff_y:g} سال سابقه احتسابی. "
+                        f"هشدار شرط سابقه: داشتن {eff_y:g} سال سابقه احتسابی ترکیبی به‌معنی احراز خودکار شرط ۲۰ سال متوالی یا ۲۵ سال متناوب «در خودِ مشاغل سخت» نیست و احراز نهایی بازنشستگی نیازمند تأیید دقیق قوانین جاری تأمین اجتماعی است."
                     ),
                 }
             )

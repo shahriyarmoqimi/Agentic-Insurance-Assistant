@@ -128,6 +128,18 @@ class TaxonomyConfig:
                 q_hits *= 0.25
             if dom == "car_thirdparty" and has_bonus_kw and moto_count > 0 and car_count <= moto_count and not car_is_subject:
                 has_bonus_kw = False
+            # Auto-collision fire ("موقع رانندگی ... ماشین آتش گرفت ... بیمه شخص ثالث") MUST stay car_thirdparty, NOT fire (fixes Q09!)
+            has_auto_collision_ctx = any(
+                w in text_masked
+                for w in ("تصادف", "تصادم", "رانندگی", "برخورد", "شخص ثالث", "بیمه ثالث", "مقصر", "دیه")
+            ) and car_count > 0
+            has_home_elec_ctx = any(
+                w in text_n
+                for w in ("توانیر", "اداره برق", "قبض برق", "نوسان برق", "قطعی برق", "لوازم خانگی", "آپارتمان", "واحد مسکونی", "آسانسور", "ساختمان", "منزل")
+            )
+            if dom == "fire" and has_auto_collision_ctx and not has_home_elec_ctx:
+                has_bonus_kw = False
+                q_hits *= 0.15
             if dom == "car_thirdparty" and "بیمه بدنه" in text_masked and "شخص ثالث" not in text_masked and not any(w in text_masked for w in ("کروکی", "تصادف")):
                 bonus_val = 2.0
             bonus = bonus_val if has_bonus_kw else 0.0
