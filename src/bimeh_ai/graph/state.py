@@ -35,7 +35,7 @@ class AgentResponse(BaseModel):
     domain_scope: str
     domain_label_fa: str
     intents: list[str]
-    action: Literal["answer", "escalate_sensitive", "escalate_no_evidence", "clarify_typo"]
+    action: Literal["answer", "escalate_sensitive", "escalate_no_evidence", "clarify_typo", "refuse_out_of_domain"]
     needs_human_escalation: bool
     confidence: Literal["high", "medium", "low"]
     faq_question_fa: str
@@ -76,8 +76,13 @@ class GraphState(TypedDict, total=False):
     # Intake & Guard
     sanitized_query: str
     normalized_query: str
+    retrieval_query: str
+    detected_language: str
     pii_findings: list[dict[str, str]]
     prompt_injection_detected: bool
+    pure_injection_blocked: bool
+    wants_markdown_table: bool
+    is_pricing_query: bool
 
     # Planner
     sub_queries: list[str]

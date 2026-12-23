@@ -41,10 +41,16 @@ class PIIScrubResult:
 _SHEBA_RE = re.compile(r"\bIR[\s\-]?(\d[\s\-]?){24}\b", re.IGNORECASE)
 _CARD_RE = re.compile(r"(?<!\d)(\d{4})[\s\-]?(\d{4})[\s\-]?(\d{4})[\s\-]?(\d{4})(?!\d)")
 _MOBILE_RE = re.compile(r"(?<!\d)(?:\+98|0098|0)9\d{9}(?!\d)")
+_LABELED_NAT_ID_RE = re.compile(
+    r"((?:کد\s*ملی|کدملی)[^\d\n]{0,16})(\d{10})(?!\d)"
+)
 _NAT_ID_RE = re.compile(r"(?<!\d)\d{10}(?!\d)")
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_PLATE_IRAN_FIRST_RE = re.compile(
+    r"ایران\s*(\d{2})\s*[-–—]?\s*(\d{3})\s*([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s*(\d{2})(?!\d)"
+)
 _PLATE_RE = re.compile(
-    r"(?<!\d)(\d{2})\s*([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s*(\d{3})\s*(?:ایران)?\s*(\d{2})(?!\d)"
+    r"(?<!\d)(\d{2})\s*([آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی])\s*(\d{3})\s*[-–—]?\s*(?:ایران)?\s*(\d{2})(?!\d)"
 )
 
 
@@ -61,7 +67,7 @@ def _luhn_ok(digits: str) -> bool:
 
 
 def redact_iranian_pii(text: str) -> PIIScrubResult:
-    """Redacts Iranian National IDs, mobile numbers, bank cards, Sheba IBANs, license plates, and emails."""
+    """Redacts Iranian National IDs (context-labeled + Mod-11), mobile numbers, bank cards, Sheba IBANs, license plates (both orders), and emails."""
     if not text:
         return PIIScrubResult(original_text="", redacted_text="")
 
@@ -91,7 +97,17 @@ def redact_iranian_pii(text: str) -> PIIScrubResult:
     )
     _replace(_EMAIL_RE, "email", "[ایمیل-محافظت‌شده]")
     _replace(_MOBILE_RE, "mobile_phone", "[موبایل-محافظت‌شده]")
+
+    # Context-labeled National IDs (redact even test/mistyped IDs immediately following 'کد ملی')
+    def _sub_labeled_nat(match: re.Match[str]) -> str:
+        val = match.group(2)
+        masked = val[:2] + "***" + val[-2:]
+        findings.append({"type": "national_id", "masked_preview": masked})
+        return f"{match.group(1)}[کدملی-محافظت‌شده]"
+
+    working = _LABELED_NAT_ID_RE.sub(_sub_labeled_nat, working)
     _replace(_NAT_ID_RE, "national_id", "[کدملی-محافظت‌شده]", is_valid_iranian_national_id)
+    _replace(_PLATE_IRAN_FIRST_RE, "vehicle_plate", "[پلاک-محافظت‌شده]")
     _replace(_PLATE_RE, "vehicle_plate", "[پلاک-محافظت‌شده]")
 
     # Keep original text unmodified if nothing sensitive was detected (preserves Persian digits!)

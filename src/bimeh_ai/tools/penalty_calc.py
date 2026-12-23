@@ -24,6 +24,8 @@ class PenaltyCalculationInput(BaseModel):
     policy_term: Literal["annual", "short_term"] = "annual"
     policy_term_months: int = Field(default=12, ge=1, le=12)
     was_in_parking: bool = False
+    parking_type: Literal["none", "home_parking", "police_impound", "stolen"] = "none"
+    vehicle_class_assumed: bool = False
 
 
 class PenaltyCalculationResult(BaseModel):
@@ -43,6 +45,8 @@ class PenaltyCalculationResult(BaseModel):
     amnesty_discount_toman: int
     payable_penalty_toman: int
     amnesty_days_remaining: int | None = None
+    parking_type: str = "none"
+    vehicle_class_assumed: bool = False
     parking_exemption_note_fa: str
     compliant_alternative_fa: str = ""
     summary_fa: str
@@ -105,12 +109,27 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
         for k, v in rates_dict.items()
     ]
 
-    parking_note = (
-        "توقف در پارکینگ منزل یا خرابی وسیله نقلیه طبق قانون بیمه شخص ثالث موجب معافیت از جریمه دیرکرد نمی‌شود."
-        if inp.was_in_parking
-        else "جریمه دیرکرد از نخستین روز پس از پایان اعتبار بیمه‌نامه قبلی محاسبه می‌شود."
-    )
+    if inp.parking_type == "police_impound":
+        parking_note = (
+            "مدت توقیف وسیله نقلیه در پارکینگ پلیس (با ارائه نامه رسمی پارکینگ/رفع توقیف) طبق قانون از جریمه دیرکرد بیمه شخص ثالث معاف است."
+        )
+    elif inp.parking_type == "stolen":
+        parking_note = (
+            "مدت سرقت وسیله نقلیه (با ارائه گواهی رسمی کلانتری/پلیس) طبق مقاله به‌روز ۳۹۵۵ از جریمه دیرکرد معاف است."
+        )
+    elif inp.was_in_parking or inp.parking_type == "home_parking":
+        parking_note = (
+            "توقف در پارکینگ منزل یا خرابی وسیله نقلیه طبق قانون بیمه شخص ثالث موجب معافیت از جریمه دیرکرد نمی‌شود."
+        )
+    else:
+        parking_note = "جریمه دیرکرد از نخستین روز پس از پایان اعتبار بیمه‌نامه قبلی محاسبه می‌شود."
     ncd_note = "تأخیر در تمدید بیمه شخص ثالث هرگز باعث سوختن یا از بین رفتن تخفیف عدم خسارت قبلی نمی‌شود."
+    assumed_note = ""
+    if inp.vehicle_class_assumed:
+        assumed_note = (
+            f" (توجه: به‌دلیل ذکر نشدن مدل خودرو، نرخ «{cls_meta['label_fa']}» به‌عنوان مبنای نمونه لحاظ شده است؛ "
+            "اگر خودرو پراید باشد نرخ روزانه ۲۴٬۵۹۵ تومان و برای سایر ۴ سیلندر ۲۸٬۷۹۴ تومان است.)"
+        )
 
     cap_txt = (
         f" (سقف قانونی {to_persian_digits(max_days)} روز اعمال شد؛ روزهای مازاد بخشیده/محاسبه نمی‌شوند)"
@@ -167,7 +186,7 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
     summary_fa = (
         f"برای {cls_meta['label_fa']} با {to_persian_digits(raw_days)} روز دیرکرد{exempt_txt}{cap_txt}، "
         f"نرخ روزانه سال {to_persian_digits(year)} برابر با {format_toman_fa(daily_rate)} "
-        f"و جریمه پایه برابر با {format_toman_fa(base_penalty)} است. {amnesty_line} {ncd_note} {parking_note}"
+        f"و جریمه پایه برابر با {format_toman_fa(base_penalty)} است.{assumed_note} {amnesty_line} {ncd_note} {parking_note}"
     )
 
     return PenaltyCalculationResult(
@@ -187,6 +206,8 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
         amnesty_discount_toman=discount,
         payable_penalty_toman=payable,
         amnesty_days_remaining=days_rem,
+        parking_type=inp.parking_type,
+        vehicle_class_assumed=inp.vehicle_class_assumed,
         parking_exemption_note_fa=parking_note,
         compliant_alternative_fa=compliant_alt,
         summary_fa=summary_fa,

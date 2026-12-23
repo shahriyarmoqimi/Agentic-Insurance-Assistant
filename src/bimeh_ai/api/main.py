@@ -368,6 +368,11 @@ def _map_sodour_yar_error(exc: Exception) -> HTTPException:
 async def lifespan(_app: FastAPI):
     idx = HybridIndex()
     idx.load()
+    # Pre-warm dense E5 encoder once at startup so Q01 doesn't pay a ~7.9s cold-start spike (Ticket #16)
+    try:
+        idx._get_embedder(allow_download=False)
+    except Exception:
+        pass
     _STATE["index"] = idx
     _STATE["memory"] = QAMemoryStore()
     _build_guards()

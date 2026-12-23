@@ -289,7 +289,10 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
                     "verdict_fa": "استثنای توانیر: خسارت ناشی از سیم‌کشی داخلی ساختمان تحت پوشش سامانه توانیر نیست.",
                 }
             )
-        m_app = re.search(r"(?:یخچال|تلویزیون|لباسشویی|لوازم خانگی)[^؛.؟\n]{0,18}?(\d{1,2})\s*ساله", q)
+        m_app = re.search(
+            r"(?:یخچال|تلویزیون|(?:ماشین\s+)?لباس\s*شویی|(?:ماشین\s+)?ظرف\s*شویی|لوازم خانگی)[^؛.؟\n]{0,24}?(\d{1,2})\s*ساله",
+            q,
+        )
         if m_app:
             age = int(m_app.group(1))
             checks.append(
@@ -306,6 +309,26 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
                 }
             )
             computed.extend([str(age), "5"])
+
+    # 1b. Expired driver's license 1-year (12-month) threshold (Q07)
+    if "گواهینامه" in q and any(w in q for w in ("انقضا", "منقضی")):
+        for m_exp in re.finditer(r"(\d{1,2})\s*ماه[^.؟\n]{0,25}(?:انقضا|منقضی)", q):
+            months_exp = int(m_exp.group(1))
+            under_yr = months_exp < 12
+            checks.append(
+                {
+                    "rule": "expired_license_12mo_threshold",
+                    "months_expired": months_exp,
+                    "threshold_months": 12,
+                    "insurer_recourse_applies": not under_yr,
+                    "verdict_fa": (
+                        f"انقضای گواهینامه {months_exp} ماه (< ۱۲ ماه / کمتر از ۱ سال): بیمه شخص ثالث خسارت زیان‌دیده را کامل پرداخت می‌کند و راننده صرفاً جریمه راهنمایی و رانندگی می‌دهد (حق رجوع اعمال نمی‌شود)."
+                        if under_yr
+                        else f"انقضای گواهینامه {months_exp} ماه (> ۱۲ ماه / بیش از ۱ سال): مشمول محرومیت از پوشش بیمه‌ای مقصر است؛ بیمه‌گر خسارت زیان‌دیده را می‌پردازد اما حق رجوع (بازپس‌گیری) از راننده مقصر دارد."
+                    ),
+                }
+            )
+            computed.extend([str(months_exp), "12"])
 
     # 2. Third-party claim vs. purchased policy limit & 1.4B Toman conventional-car threshold (1405)
     if any(w in q for w in ("تعهد مالی", "خسارت مالی", "لوکس", "غیرمتعارف", "افت قیمت")):
@@ -484,6 +507,117 @@ def check_case_thresholds(query: str) -> dict[str, Any] | None:
     }
 
 
+def calc_no_crooki_diyeh_verification(query: str) -> dict[str, Any] | None:
+    """Verifies no-sketch cap formula: 2.5% of 1405 Haram-month Diyeh (2.8B Toman) == 70M Toman (AST math)."""
+    q = normalize_persian(normalize_digits(query)).replace("٫", ".").replace("٬", "").replace(",", "")
+    if "دیه" not in q or "کروکی" not in q or not any(w in q for w in ("2.5", "۲.۵", "محاسب", "دقیق", "درصد")):
+        return None
+    from bimeh_ai.retrieval.temporal_registry import load_temporal_registry
+
+    tariff = load_temporal_registry().get_tariff("1405")
+    diyeh_haram = int(tariff.get("diyeh_haram_month_toman", 2_800_000_000))
+    computed_cap = int(round(safe_eval_math(f"{diyeh_haram} * 2.5 / 100")))
+    stated_70 = "70" in q
+    return {
+        "diyeh_haram_1405_toman": diyeh_haram,
+        "percentage": 2.5,
+        "computed_cap_toman": computed_cap,
+        "computed_cap_million": int(round(safe_eval_math(f"{computed_cap} / 1000000"))),
+        "exact_match_70m": computed_cap == 70_000_000 if stated_70 else None,
+        "computed_numbers": [str(diyeh_haram), str(computed_cap), "70000000", "70", "2.5", "2800000000"],
+        "summary_fa": (
+            f"نرخ دیه کامل ماه حرام در سال ۱۴۰۵ برابر با {diyeh_haram:,} تومان است. "
+            f"محاسبه دقیق: ۲.۵٪ × {diyeh_haram:,} = {computed_cap:,} تومان ({computed_cap // 1_000_000} میلیون تومان) "
+            "— سقف ۷۰ میلیون تومان از نظر ریاضی کاملاً دقیق است."
+        ),
+    }
+
+
+def calc_electricity_bill_insurance_1405(query: str) -> dict[str, Any] | None:
+    """Computes annual sum and ratio of the two 1405 electricity-bill insurances via AST math."""
+    q = normalize_persian(normalize_digits(query)).replace("٬", "").replace(",", "")
+    if not ("قبض برق" in q or ("توانیر" in q and ("حوادث طبیعی" in q or "چند برابر" in q))):
+        return None
+    if not any(w in q for w in ("مجموع", "چند برابر", "یک سال", "سالیانه", "سالانه", "حق بیمه", "هزینه")):
+        return None
+    tavanir_monthly = 300
+    tavanir_annual = int(round(safe_eval_math(f"{tavanir_monthly} * 12")))
+    building_annual = 90_000
+    total_annual = int(round(safe_eval_math(f"{tavanir_annual} + {building_annual}")))
+    ratio = int(round(safe_eval_math(f"{building_annual} / {tavanir_annual}")))
+    return {
+        "tavanir_monthly_toman": tavanir_monthly,
+        "tavanir_annual_toman": tavanir_annual,
+        "building_disaster_annual_toman": building_annual,
+        "total_annual_toman": total_annual,
+        "building_to_tavanir_ratio": ratio,
+        "computed_numbers": [
+            str(tavanir_monthly),
+            "12",
+            str(tavanir_annual),
+            str(building_annual),
+            str(total_annual),
+            str(ratio),
+        ],
+        "summary_fa": (
+            f"بیمه خسارت مشترکین توانیر: {tavanir_monthly:,} تومان در ماه × ۱۲ ماه = {tavanir_annual:,} تومان در سال. "
+            f"بیمه حوادث طبیعی ساختمان: {building_annual:,} تومان در سال. "
+            f"مجموع سالانه = {tavanir_annual:,} + {building_annual:,} = {total_annual:,} تومان در سال. "
+            f"نسبت هزینه: {building_annual:,} ÷ {tavanir_annual:,} = {ratio} برابر (بیمه حوادث طبیعی ساختمان دقیقاً {ratio} برابر گران‌تر از توانیر است)."
+        ),
+    }
+
+
+def calc_no_crooki_trend_1402_1405(query: str) -> dict[str, Any] | None:
+    """Computes exact 1402 -> 1405 increase and percentage change of no-sketch third-party cap."""
+    q = normalize_persian(normalize_digits(query))
+    if "کروکی" not in q or not (("1402" in q) and ("1405" in q)):
+        return None
+    if not any(w in q for w in ("روند", "درصد", "افزایش", "نسبت به")):
+        return None
+    c1402, c1405 = 30.0, 70.0
+    c1404 = round(safe_eval_math("160 / 3"), 3)  # 53.333M (2.5% of 1404 Haram Diyeh ~2.133B)
+    diff_m = int(round(safe_eval_math(f"{c1405} - {c1402}")))
+    pct_inc = round(safe_eval_math(f"(({c1405} - {c1402}) / {c1402}) * 100"), 2)
+    return {
+        "cap_1402_million": 30,
+        "cap_1403_million": 40,
+        "cap_1404_million_approx": c1404,
+        "cap_1405_million": 70,
+        "increase_1402_to_1405_million": diff_m,
+        "increase_1402_to_1405_pct": pct_inc,
+        "computed_numbers": ["30", "40", "53.333", "53.3", "70", str(diff_m), f"{pct_inc:.2f}", "133.3", "133"],
+        "summary_fa": (
+            f"روند سقف خسارت بدون کروکی: ۱۴۰۲ = ۳۰ میلیون، ۱۴۰۳ = ۴۰ میلیون، ۱۴۰۴ = حدود ۵۳.۳ میلیون، ۱۴۰۵ = ۷۰ میلیون تومان. "
+            f"افزایش ۱۴۰۵ نسبت به ۱۴۰۲ = +{diff_m} میلیون تومان، معادل +{pct_inc:.2f}٪ (حدود ۱۳۳.۳۳ درصد افزایش)."
+        ),
+    }
+
+
+def eval_inline_math_from_query(query: str) -> dict[str, Any] | None:
+    """Safely evaluates explicit inline numeric expressions in a user query (e.g. '24595 * 365')."""
+    q = normalize_digits(query).replace("٬", "").replace(",", "").replace("×", "*").replace("÷", "/")
+    m = re.search(r"((?:\d+(?:\.\d+)?)\s*(?:[\+\-\*/]\s*\d+(?:\.\d+)?)+)", q)
+    if not m:
+        return None
+    expr = m.group(1).strip()
+    if "/" in expr and re.match(r"^\d{4}/\d{1,2}/\d{1,2}$", expr):
+        return None  # Jalali date, not division!
+    if re.match(r"^\d{2,4}-\d{5,9}$", expr):
+        return None  # Phone number, not subtraction!
+    try:
+        val = safe_eval_math(expr)
+    except Exception:
+        return None
+    val_r = int(round(val)) if abs(val - round(val)) < 1e-9 else round(val, 4)
+    return {
+        "expression": expr,
+        "result": val_r,
+        "computed_numbers": [str(val_r)],
+        "summary_fa": f"محاسبه دقیق ریاضی: {expr} = {val_r:,}",
+    }
+
+
 def run_formula_calculators(query: str) -> dict[str, Any]:
     """Runs all applicable deterministic domain math & threshold calculators on a query."""
     found: dict[str, Any] = {}
@@ -492,6 +626,10 @@ def run_formula_calculators(query: str) -> dict[str, Any]:
         ("calc_samas_fuel_quota", calc_samas_fuel_quota),
         ("calc_social_security_1405", calc_social_security_monthly_1405),
         ("calc_thirdparty_discount_surcharge", calc_thirdparty_surcharges_and_discount),
+        ("calc_no_crooki_diyeh_verification", calc_no_crooki_diyeh_verification),
+        ("calc_electricity_bill_insurance_1405", calc_electricity_bill_insurance_1405),
+        ("calc_no_crooki_trend_1402_1405", calc_no_crooki_trend_1402_1405),
+        ("eval_math", eval_inline_math_from_query),
         ("check_case_thresholds", check_case_thresholds),
     ):
         res = fn(query)

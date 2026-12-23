@@ -239,11 +239,30 @@ def chunk_markdown(
             buf = [real_h]
             buf_len = len(real_h)
             continue
-        if is_atomic_table and len(blk) <= 3200:
+        if is_atomic_table:
             if buf:
                 _emit_chunk(buf, buf_heading)
                 buf, buf_len = [], 0
-            _emit_chunk([blk], h_path)
+            if len(blk) <= 2600:
+                _emit_chunk([blk], h_path)
+            else:
+                # Split oversized tables strictly at row boundaries while repeating header + separator!
+                t_lines = blk.splitlines()
+                has_hdr = len(t_lines) >= 2 and "---" in t_lines[1]
+                hdr_lines = t_lines[:2] if has_hdr else []
+                data_rows = t_lines[2:] if has_hdr else t_lines
+                hdr_len = sum(len(x) + 1 for x in hdr_lines)
+                row_buf: list[str] = list(hdr_lines)
+                row_len = hdr_len
+                for r_ln in data_rows:
+                    if row_len + len(r_ln) + 1 > max(max_chars, 1400) and len(row_buf) > len(hdr_lines):
+                        _emit_chunk(row_buf, h_path)
+                        row_buf = list(hdr_lines)
+                        row_len = hdr_len
+                    row_buf.append(r_ln)
+                    row_len += len(r_ln) + 1
+                if len(row_buf) > len(hdr_lines):
+                    _emit_chunk(row_buf, h_path)
             buf_heading = h_path
             continue
         if buf_len + len(blk) > max_chars and buf:
