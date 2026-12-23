@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, Loader2, MessageSquareText, ScanLine, Server, S
 import { useEffect, useState } from "react";
 import { PlaygroundTab } from "./components/PlaygroundTab";
 import { SodourYarTab } from "./components/SodourYarTab";
+import { buildServiceHeaders } from "./lib/serviceHeaders";
 import type { StudioBundle } from "./types";
 
 type ActiveSection = "articles" | "sodouryar";
@@ -102,10 +103,8 @@ export default function App() {
     }
 
     try {
-      const headers: Record<string, string> = {};
-      if (cleanKey) headers["X-Demo-Key"] = cleanKey;
       const res = await fetch(`${clean}/api/v1/health`, {
-        headers,
+        headers: buildServiceHeaders(clean, cleanKey),
         signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) throw new Error(String(res.status));

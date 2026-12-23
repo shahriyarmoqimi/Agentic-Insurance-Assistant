@@ -1,6 +1,7 @@
 import { ArrowUpLeft, BookOpen, CheckCircle2, Loader2, PhoneCall, Send, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { runBrowserAgent } from "../lib/browserEngine";
+import { buildServiceHeaders } from "../lib/serviceHeaders";
 import type { AgentResponse, StudioBundle } from "../types";
 import { SafeMarkdown } from "./SafeMarkdown";
 
@@ -56,8 +57,8 @@ export function PlaygroundTab({
     setLoading(true);
     try {
       if (liveReady && serviceUrl) {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (accessKey.trim()) headers["X-Demo-Key"] = accessKey.trim();
+        const cleanBase = serviceUrl.trim().replace(/\/+$/, "");
+        const headers = buildServiceHeaders(cleanBase, accessKey, { "Content-Type": "application/json" });
         const body: Record<string, unknown> = {
           query: q,
           article_title: selectedArticleTitle,
@@ -67,7 +68,7 @@ export function PlaygroundTab({
         };
         if (defaultModel) body.model = defaultModel;
 
-        const res = await fetch(`${serviceUrl.replace(/\/$/, "")}/api/v1/ask`, {
+        const res = await fetch(`${cleanBase}/api/v1/ask`, {
           method: "POST",
           headers,
           signal: AbortSignal.timeout(180000),

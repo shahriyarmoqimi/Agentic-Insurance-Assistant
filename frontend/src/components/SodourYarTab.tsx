@@ -19,6 +19,7 @@ import {
   renderSyntheticCardPairCanvasBlobs,
 } from "../lib/browserEngine";
 import { toEnDigits, toFaDigits } from "../lib/persian";
+import { buildServiceHeaders } from "../lib/serviceHeaders";
 import type {
   ExtractedVehicleCard,
   PlateParts,
@@ -850,11 +851,9 @@ export function SodourYarTab({
         const fd = new FormData();
         fd.append("front_image", frontUpload);
         fd.append("back_image", backUpload);
-        const headers: Record<string, string> = {};
-        if (accessKey.trim()) headers["X-Demo-Key"] = accessKey.trim();
         const res = await fetchWithTimeout(
           `${cleanBaseUrl}/api/v1/sodour-yar/extract`,
-          { method: "POST", headers, body: fd },
+          { method: "POST", headers: buildServiceHeaders(cleanBaseUrl, accessKey), body: fd },
           UPLOAD_TIMEOUT_MS,
         );
         const data = await res.json().catch(() => ({}));
@@ -907,12 +906,9 @@ export function SodourYarTab({
         fd.append("declared_discount_percent", String(dDiscPct));
         fd.append("has_previous_policy_transfer", dTransfer ? "true" : "false");
 
-        const headers: Record<string, string> = {};
-        if (accessKey.trim()) headers["X-Demo-Key"] = accessKey.trim();
-
         const res = await fetchWithTimeout(
           `${cleanBaseUrl}/api/v1/sodour-yar/audit`,
-          { method: "POST", headers, body: fd },
+          { method: "POST", headers: buildServiceHeaders(cleanBaseUrl, accessKey), body: fd },
           UPLOAD_TIMEOUT_MS,
         );
         const data = await res.json().catch(() => ({}));
@@ -1000,7 +996,7 @@ export function SodourYarTab({
           `${cleanBaseUrl}/api/v1/sodour-yar/generate-card`,
           {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: buildServiceHeaders(cleanBaseUrl, accessKey, { "Content-Type": "application/json" }),
             body: JSON.stringify(payload),
           },
           UPLOAD_TIMEOUT_MS,
