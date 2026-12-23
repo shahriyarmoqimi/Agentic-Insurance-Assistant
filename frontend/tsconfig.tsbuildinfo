@@ -1,1 +1,1 @@
-{"root":["./src/App.tsx","./src/main.tsx","./src/types.ts","./src/components/PlaygroundTab.tsx","./src/components/SafeMarkdown.tsx","./src/components/SodourYarTab.tsx","./src/lib/browserEngine.ts","./src/lib/persian.ts"],"version":"5.9.3"}
+{"root":["./src/App.tsx","./src/main.tsx","./src/types.ts","./src/components/PlaygroundTab.tsx","./src/components/SafeMarkdown.tsx","./src/components/SodourYarTab.tsx","./src/lib/browserEngine.ts","./src/lib/persian.ts","./src/lib/serviceHeaders.ts"],"version":"5.9.3"}
