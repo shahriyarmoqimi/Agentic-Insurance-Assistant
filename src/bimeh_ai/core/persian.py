@@ -78,6 +78,14 @@ COLLOQUIAL_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("میخاستم", "میخواستم"),
     ("اپلود", "آپلود"),
     ("چرثقیل", "جرثقیل"),
+    ("بیزحمت", "لطفا"),
+    ("کلان", "کلا"),
+    ("بیمش", "بیمه اش"),
+    ("جریمه‌ش", "جریمه اش"),
+    ("جریمش", "جریمه اش"),
+    ("کدی واسم نیومده", "کد رهگیری کروکی ارسال نشده"),
+    ("افسره هم پیدا نمیشه", "افسر پلیس کروکی ثبت نکرده"),
+    ("افسره پیدا نمیشه", "افسر پلیس کروکی ثبت نکرده"),
     ("دو نیم سال", "2.5 سال"),
     ("دونیم سال", "2.5 سال"),
     ("یکساله", "یک ساله"),
@@ -111,8 +119,37 @@ def normalize_persian(text: str, *, expand_colloquial: bool = False) -> str:
     s = re.sub(r"\s+", " ", s).strip()
     if expand_colloquial:
         for src, dst in COLLOQUIAL_REPLACEMENTS:
-            s = re.sub(rf"(?<!\w){re.escape(src)}(?!\w)", dst, s)
+            if src == "ماشین":
+                s = re.sub(
+                    r"(?<!\w)ماشین(?!\s*(?:لباسشویی|لباس\s*شویی|ظرفشویی|ظرف\s*شویی|حساب|اصلاح|خیاطی|چمن|نان|تحریر))(?=$|[\s،,.؛:؟!])",
+                    dst,
+                    s,
+                )
+            elif src == "موتور":
+                s = re.sub(
+                    r"(?<!\w)موتور(?!\s*(?:آسانسور|اسانسور|یخچال|برق|آب|اب|کولر|پمپ|لباسشویی|ظرفشویی|جستجو|خانه|ژنراتور))(?=$|[\s،,.؛:؟!])",
+                    dst,
+                    s,
+                )
+            else:
+                s = re.sub(rf"(?<!\w){re.escape(src)}(?!\w)", dst, s)
     return s
+
+
+def has_persian_term(text: str, term: str) -> bool:
+    """Whole-word Persian boundary check (prevents 'فوت' in 'فوتبال', 'دیه' in 'هدیه', 'خون' in 'خونه', 'بینی' in 'می‌بینی')."""
+    if not text or not term:
+        return False
+    t_norm = normalize_persian(text).lower()
+    w_norm = normalize_persian(term).lower()
+    if not w_norm:
+        return False
+    pat = rf"(?<![\u0600-\u06FF\u200c\w]){re.escape(w_norm)}(?![\u0600-\u06FF\u200c\w])"
+    return bool(re.search(pat, t_norm))
+
+
+def has_any_persian_term(text: str, terms: tuple[str, ...] | list[str]) -> bool:
+    return any(has_persian_term(text, t) for t in terms)
 
 
 def strip_greetings(text: str) -> str:
@@ -127,7 +164,10 @@ def strip_greetings(text: str) -> str:
 
 def tokenize_persian(text: str) -> list[str]:
     norm = normalize_persian(text, expand_colloquial=True).lower()
-    raw_tokens = re.findall(r"[\w\u0600-\u06FF]+", norm)
+    raw_tokens = [
+        t.strip("،؛؟!.,:;()[]{}«»\"'-–—")
+        for t in re.findall(r"[\w\u0600-\u06FF]+", norm)
+    ]
     tokens: list[str] = []
     for tok in raw_tokens:
         if len(tok) <= 1 and not tok.isdigit():

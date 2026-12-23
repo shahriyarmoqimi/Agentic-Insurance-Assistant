@@ -10,7 +10,8 @@ from typing import Any
 import yaml
 
 from bimeh_ai.config import settings
-from bimeh_ai.core.jalali import jalali_days_between
+from bimeh_ai.core.jalali import format_jalali_fa, jalali_days_between
+from bimeh_ai.core.persian import to_persian_digits
 
 
 @dataclass
@@ -28,25 +29,29 @@ class CampaignStatus:
 
     def to_dict(self) -> dict[str, Any]:
         is_final_day = self.state == "active" and self.days_remaining == 0
+        from_txt = f"{format_jalali_fa(self.valid_from_jalali)} ({to_persian_digits(self.valid_from_jalali)})" if self.valid_from_jalali else ""
+        to_txt = f"{format_jalali_fa(self.valid_to_jalali)} ({to_persian_digits(self.valid_to_jalali)})" if self.valid_to_jalali else ""
         if self.state == "active" and is_final_day:
             status_note_fa = (
-                f"امروز ({self.valid_to_jalali}) آخرین روز مهلت فعال بودن طرح است؛ "
+                f"امروز ({to_txt}) آخرین روز مهلت فعال بودن طرح است؛ "
                 "طرح تا پایان امشب همچنان فعال است و هنوز منقضی نشده است."
             )
         elif self.state == "active" and self.days_remaining is not None:
             status_note_fa = (
-                f"طرح در حال حاضر فعال است ({self.days_remaining} روز تا پایان مهلت {self.valid_to_jalali} باقی مانده)."
+                f"طرح در حال حاضر فعال است ({to_persian_digits(self.days_remaining)} روز تا پایان مهلت {to_txt} باقی مانده)."
             )
         elif self.state == "expired":
-            status_note_fa = f"مهلت این طرح در تاریخ {self.valid_to_jalali} به پایان رسیده و اکنون منقضی شده است."
+            status_note_fa = f"مهلت این طرح (بازه {from_txt} تا {to_txt}) در تاریخ {to_txt} به پایان رسیده و اکنون منقضی شده است."
         else:
-            status_note_fa = f"این طرح از تاریخ {self.valid_from_jalali} آغاز می‌شود."
+            status_note_fa = f"این طرح از تاریخ {from_txt} آغاز می‌شود."
         return {
             "campaign_id": self.campaign_id,
             "title_fa": self.title_fa,
             "state": self.state,
             "valid_from_jalali": self.valid_from_jalali,
+            "valid_from_jalali_text": format_jalali_fa(self.valid_from_jalali) if self.valid_from_jalali else "",
             "valid_to_jalali": self.valid_to_jalali,
+            "valid_to_jalali_text": format_jalali_fa(self.valid_to_jalali) if self.valid_to_jalali else "",
             "days_remaining": self.days_remaining,
             "is_final_day": is_final_day,
             "status_note_fa": status_note_fa,

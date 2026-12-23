@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from bimeh_ai.core.jalali import jalali_days_between
+from bimeh_ai.core.jalali import format_jalali_fa, jalali_days_between
 from bimeh_ai.core.persian import format_toman_fa, to_persian_digits
 from bimeh_ai.retrieval.temporal_registry import load_temporal_registry
 
@@ -24,6 +24,8 @@ class PenaltyCalculationInput(BaseModel):
     policy_term: Literal["annual", "short_term"] = "annual"
     policy_term_months: int = Field(default=12, ge=1, le=12)
     was_in_parking: bool = False
+    parking_type: Literal["none", "home_parking", "police_impound", "stolen"] = "none"
+    vehicle_class_assumed: bool = False
 
 
 class PenaltyCalculationResult(BaseModel):
@@ -43,6 +45,8 @@ class PenaltyCalculationResult(BaseModel):
     amnesty_discount_toman: int
     payable_penalty_toman: int
     amnesty_days_remaining: int | None = None
+    parking_type: str = "none"
+    vehicle_class_assumed: bool = False
     parking_exemption_note_fa: str
     compliant_alternative_fa: str = ""
     summary_fa: str
@@ -105,12 +109,21 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
         for k, v in rates_dict.items()
     ]
 
-    parking_note = (
-        "توقف در پارکینگ منزل یا خرابی وسیله نقلیه طبق قانون بیمه شخص ثالث موجب معافیت از جریمه دیرکرد نمی‌شود."
-        if inp.was_in_parking
-        else "جریمه دیرکرد از نخستین روز پس از پایان اعتبار بیمه‌نامه قبلی محاسبه می‌شود."
-    )
+    if inp.parking_type == "police_impound":
+        parking_note = "مدت توقیف وسیله نقلیه در پارکینگ پلیس (با ارائه نامه رسمی پارکینگ/رفع توقیف) طبق قانون از جریمه دیرکرد بیمه شخص ثالث معاف است."
+    elif inp.parking_type == "stolen":
+        parking_note = "مدت سرقت وسیله نقلیه (با ارائه گواهی رسمی کلانتری/پلیس) طبق مقاله به‌روز ۳۹۵۵ از جریمه دیرکرد معاف است."
+    elif inp.was_in_parking or inp.parking_type == "home_parking":
+        parking_note = "توقف در پارکینگ منزل یا خرابی وسیله نقلیه طبق قانون بیمه شخص ثالث موجب معافیت از جریمه دیرکرد نمی‌شود."
+    else:
+        parking_note = "جریمه دیرکرد از نخستین روز پس از پایان اعتبار بیمه‌نامه قبلی محاسبه می‌شود."
     ncd_note = "تأخیر در تمدید بیمه شخص ثالث هرگز باعث سوختن یا از بین رفتن تخفیف عدم خسارت قبلی نمی‌شود."
+    assumed_note = ""
+    if inp.vehicle_class_assumed:
+        assumed_note = (
+            f" (توجه: به‌دلیل ذکر نشدن مدل خودرو، نرخ «{cls_meta['label_fa']}» به‌عنوان مبنای نمونه لحاظ شده است؛ "
+            "اگر خودرو پراید باشد نرخ روزانه ۲۴٬۵۹۵ تومان و برای سایر ۴ سیلندر ۲۸٬۷۹۴ تومان است.)"
+        )
 
     cap_txt = (
         f" (سقف قانونی {to_persian_digits(max_days)} روز اعمال شد؛ روزهای مازاد بخشیده/محاسبه نمی‌شوند)"
@@ -119,35 +132,41 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
     )
     compliant_alt = ""
     if amnesty_state == "active" and amnesty_eligible:
-        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "۱۴۰۵/۰۹/۳۰"
+        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "1405/09/30"
+        end_txt = f"{format_jalali_fa(end_j)} ({to_persian_digits(end_j)})"
         if days_rem == 0:
-            window_note = f"امروز آخرین روز مهلت است و طرح تا پایان روز {to_persian_digits(end_j)} همچنان فعال است و منقضی نشده"
+            window_note = f"امروز آخرین روز مهلت است و طرح تا پایان روز {end_txt} همچنان فعال است و منقضی نشده"
         else:
-            window_note = f"{to_persian_digits(days_rem)} روز مانده تا پایان مهلت {to_persian_digits(end_j)}"
+            window_note = f"{to_persian_digits(days_rem)} روز مانده تا پایان مهلت {end_txt}"
         amnesty_line = (
             f"با فعال بودن طرح بخشودگی آذر ۱۴۰۵ ({window_note})، "
             f"در صورت خرید بیمه‌نامه یک‌ساله مبلغ {format_toman_fa(discount)} جریمه به‌صورت کامل (۱۰۰٪) بخشیده شده و مبلغ قابل پرداخت جریمه صفر تومان است."
         )
     elif amnesty_state == "active" and not amnesty_eligible and effective_short_term:
-        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "۱۴۰۵/۰۹/۳۰"
+        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "1405/09/30"
+        end_txt = f"{format_jalali_fa(end_j)} ({to_persian_digits(end_j)})"
         final_txt = " (امروز آخرین روز مهلت تا پایان شب است)" if days_rem == 0 else ""
         compliant_alt = (
-            f"راهکار به‌صرفه: اگر به‌جای بیمه‌نامه {to_persian_digits(inp.policy_term_months)} ماهه، یک بیمه‌نامه یک‌ساله (نقدی یا اقساطی) تا پایان مهلت بخشودگی ({to_persian_digits(end_j)}) خریداری کنید، "
+            f"راهکار به‌صرفه: اگر به‌جای بیمه‌نامه {to_persian_digits(inp.policy_term_months)} ماهه، یک بیمه‌نامه یک‌ساله (نقدی یا اقساطی) تا پایان مهلت بخشودگی ({end_txt}) خریداری کنید، "
             f"تمام {format_toman_fa(base_penalty)} جریمه دیرکرد بخشیده شده و مبلغ قابل پرداخت جریمه صفر تومان می‌شود."
         )
         amnesty_line = (
-            f"طرح بخشودگی در تاریخ {inp.reference_jalali} فعال است{final_txt}، اما صرفاً مشمول خرید بیمه‌نامه یک‌ساله (نقد یا اقساط) می‌شود؛ "
+            f"طرح بخشودگی در تاریخ {format_jalali_fa(inp.reference_jalali)} فعال است{final_txt}، اما صرفاً مشمول خرید بیمه‌نامه یک‌ساله (نقد یا اقساط) می‌شود؛ "
             f"برای بیمه‌نامه کوتاه‌مدت ({to_persian_digits(inp.policy_term_months)} ماهه) بخشودگی اعمال نمی‌شود و جریمه قابل پرداخت "
             f"{format_toman_fa(payable)} است. {compliant_alt}"
         )
     elif amnesty_state == "expired":
+        end_j = amnesty.valid_to_jalali if amnesty and amnesty.valid_to_jalali else "1405/09/30"
+        end_txt = f"{format_jalali_fa(end_j)} ({to_persian_digits(end_j)})"
         amnesty_line = (
-            "مهلت طرح بخشودگی آذر ۱۴۰۵ در تاریخ ۱۴۰۵/۰۹/۳۰ به پایان رسیده است؛ بنابراین جریمه دیرکرد قابل پرداخت "
+            f"مهلت طرح بخشودگی آذر ۱۴۰۵ در تاریخ {end_txt} به پایان رسیده است؛ بنابراین جریمه دیرکرد قابل پرداخت "
             f"{format_toman_fa(payable)} خواهد بود (مگر اعلام طرح تمدید جدید)."
         )
     elif amnesty_state == "upcoming":
+        start_j = amnesty.valid_from_jalali
+        start_txt = f"{format_jalali_fa(start_j)} ({to_persian_digits(start_j)})"
         amnesty_line = (
-            f"طرح بخشودگی آتی از {amnesty.valid_from_jalali} آغاز می‌شود؛ در تاریخ مبنا جریمه پایه {format_toman_fa(payable)} است."
+            f"طرح بخشودگی آتی از {start_txt} آغاز می‌شود؛ در تاریخ مبنا جریمه پایه {format_toman_fa(payable)} است."
         )
     else:
         amnesty_line = f"جریمه دیرکرد قابل پرداخت برابر با {format_toman_fa(payable)} است."
@@ -167,7 +186,7 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
     summary_fa = (
         f"برای {cls_meta['label_fa']} با {to_persian_digits(raw_days)} روز دیرکرد{exempt_txt}{cap_txt}، "
         f"نرخ روزانه سال {to_persian_digits(year)} برابر با {format_toman_fa(daily_rate)} "
-        f"و جریمه پایه برابر با {format_toman_fa(base_penalty)} است. {amnesty_line} {ncd_note} {parking_note}"
+        f"و جریمه پایه برابر با {format_toman_fa(base_penalty)} است.{assumed_note} {amnesty_line} {ncd_note} {parking_note}"
     )
 
     return PenaltyCalculationResult(
@@ -187,6 +206,8 @@ def calculate_delay_penalty(inp: PenaltyCalculationInput) -> PenaltyCalculationR
         amnesty_discount_toman=discount,
         payable_penalty_toman=payable,
         amnesty_days_remaining=days_rem,
+        parking_type=inp.parking_type,
+        vehicle_class_assumed=inp.vehicle_class_assumed,
         parking_exemption_note_fa=parking_note,
         compliant_alternative_fa=compliant_alt,
         summary_fa=summary_fa,

@@ -37,9 +37,10 @@ def smart_plain_summary(text: str, *, max_chars: int = 680) -> str:
     plain = strip_markdown_to_plain_text(text)
     if len(plain) <= max_chars:
         return plain
-    # Prefer cutting cleanly at a complete sentence boundary inside max_chars
+    # Prefer cutting cleanly at a complete sentence boundary inside max_chars (NEVER split decimal numbers like ۵۳.۳۳۳!)
     window = plain[:max_chars]
-    best = max(window.rfind("."), window.rfind("؟"), window.rfind("!"), window.rfind("؛"))
+    dec_dots = [m.start() for m in re.finditer(r"(?<![\d۰-۹])\.(?![\d۰-۹])|[؟!؛]", window)]
+    best = dec_dots[-1] if dec_dots else -1
     if best >= 120:
         return window[: best + 1].strip()
     cut = window.rsplit(" ", 1)[0].rstrip(" ،؛:.")
@@ -47,8 +48,10 @@ def smart_plain_summary(text: str, *, max_chars: int = 680) -> str:
 
 
 def repair_faq_question(question: str, *, fallback_query: str = "") -> str:
-    """Deterministically repairs FAQ question phrasing without wasting an LLM retry."""
-    q = strip_markdown_to_plain_text(question or "").replace(".", "").strip(" ،؛:-–—")
+    """Deterministically repairs FAQ question phrasing while preserving decimal dots (e.g. '۲.۵ درصد', never '۲۵ درصد')."""
+    q = strip_markdown_to_plain_text(question or "")
+    # Remove sentence-ending/trailing dots WITHOUT destroying decimal numbers like 2.5 or ۲.۵!
+    q = re.sub(r"(?<!\d)\.|\.(?!\d)", "", q).strip(" ،؛:-–—")
     # Strip greetings
     q = re.sub(r"^(?:باسلام|سلام|درود|وقت\s*بخیر|وقتتون\s*بخیر)[!،.\s]*", "", q).strip()
     if not q or len(q) < 8 or _PROMPT_PLACEHOLDER_RE.search(q):

@@ -368,6 +368,10 @@ def _map_sodour_yar_error(exc: Exception) -> HTTPException:
 async def lifespan(_app: FastAPI):
     idx = HybridIndex()
     idx.load()
+    try:
+        idx._get_embedder(allow_download=False)
+    except Exception:
+        pass
     _STATE["index"] = idx
     _STATE["memory"] = QAMemoryStore()
     _build_guards()
